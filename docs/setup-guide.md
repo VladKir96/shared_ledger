@@ -498,6 +498,43 @@ Tap the calculator beside an amount field to open it with that field’s value. 
 
 **Category history** shows periodic expense or income totals in the budget currency using the saved conversions and active filters. Use **Categories** to compare categories. Days with no transactions show zero, and missing conversions appear as pending or partial amounts. Tap either chart to see the amounts for that point. Weeks and months use daily buckets, quarters use weekly buckets, and longer ranges use calendar months or groups of months. A single day uses one daily bucket because transactions store the date.
 
+### Quick transaction entry
+
+Choose an expense or income category to see up to three note suggestions. SharedLedger groups trimmed notes case-insensitively across the active budget's local history. Frequency comes first, followed by the most recent transaction. Tap a chip to fill the Note field. You can edit the note or switch categories without clearing it. In a shared budget, suggestions can include notes on transactions you already have permission to read.
+
+Create or organize templates in **Settings → Transaction templates**. You can also open a transaction's details and choose **Save as template**. Leave the amount empty when it changes each time. Mark your most-used templates as favorites and drag the reorder handle to arrange them. Choose **Templates** on Home or in the editor to prefill a new transaction dated today. Review the fields and confirm the save. The editor uses the same exchange-rate workflow as a regular entry. Templates start private. You can share one with the budget's members when the budget is connected to Supabase. Viewers can see shared templates in Settings and have read-only access.
+
+### Financial planning
+
+Open **Planning** and choose a budget.
+
+- **Spending limits.** Choose an expense category, amount in the budget currency, and weekly, monthly, yearly, or custom dates. Repeating limits reset on calendar boundaries and unused amounts expire. The card sums actual expenses using their recorded conversions, includes spending from all budget members, and flags pending amounts. Open **View transactions** to see the matching entries. Choose whether an edit begins in the current or a future period. Earlier periods retain their amounts.
+- **Savings goals.** Set a target amount, target date, and optional savings account. Add a contribution or withdrawal to track funds allocated to the goal. For another currency, confirm the conversion and SharedLedger stores the converted amount and rate. You can link an existing transfer into savings and each transfer may be linked once. Use **Contribution history** to see the allocation by member. Actual account balances come from the ordinary ledger. The goal displays estimated monthly savings and warns when visible allocations exceed the linked account balance.
+- **Payment calendar.** Add an expense or income and set a schedule, optional reminder, and optional member assignment. A monthly payment scheduled on the 31st falls on the last day of shorter months and returns to the 31st when available. Choose **Agenda** or **Calendar** and filter by member, type, or status. Existing recurring transactions also appear. To settle an occurrence, mark it paid or received and confirm the normal editor, or link an existing transaction. A completed occurrence uses one ledger entry. You can also skip or cancel an occurrence without creating an entry.
+- **Permissions.** Owners and Editors can write planning records. Viewers can read shared records. Templates, goals, and planned payments have a privacy toggle in connected budgets. Personal plans remain visible to their creator, including on their other signed-in devices. Unconnected budgets keep their plans on the device.
+
+### Compare expense periods
+
+In **Analytics**, scroll to **Period comparison**. The automatic comparison uses the selected date filter and the preceding period. For a period in progress, each line covers the same number of elapsed days where possible. Turn on **Compare full historical periods** to use the entire previous period. For custom analysis, select an initial range and up to three comparison ranges, then choose the baseline.
+
+The totals show known expenses and per-day averages. The comparison uses current filters and recorded budget-currency amounts. Transfers and deleted transactions are excluded. A zero baseline with new spending is labeled **New spending**. Pending conversions are flagged. The cumulative chart aligns series by days elapsed and groups long histories into larger buckets while keeping exact totals. Category rows can be sorted by absolute or percentage change.
+
+### Enable planning notifications
+
+Under **Settings → Notifications**, grant Android notification permission and enable **Planning notifications** for each budget you want to follow. Select threshold percentages in a limit, enable notifications on a goal, or set the number of days before a payment. Enter zero for the day of the payment. Goal alerts cover contributions from other members, milestones, and the final seven days before the target date.
+
+For local-only budgets, Android WorkManager checks on qualifying local changes, when you open the app, and on its periodic schedule. Timing depends on Android background execution. Cloud planning alerts use the existing Firebase setup below and arrive on devices running a compatible build. The hosted dispatcher evaluates reminder dates in the database time zone, usually UTC. Recipients are checked again before delivery. When one member is assigned to a shared payment, only that member is eligible. Reminders are suppressed after completion, cancellation, or skipping. Ordinary transaction alerts have their own settings.
+
+For an already configured hosted project, apply the planning migrations before distributing this build.
+
+```sh
+supabase migration list --linked
+supabase db push --linked --dry-run
+supabase db push --linked
+```
+
+The migrations are `202611300001_financial_planning.sql` and `202611300002_planning_notifications.sql`. An existing `dispatch-push` deployment and Cron schedule pick up the new events. A project without push delivery follows the [Firebase setup](#firebase-push-notification-setup) once. No additional Firebase secret is required for planning.
+
 ### Recording bank conversions
 
 1. Add an expense or income. Select the account and then the original transaction currency. A USD account and an RSD purchase open the two-amount editor.

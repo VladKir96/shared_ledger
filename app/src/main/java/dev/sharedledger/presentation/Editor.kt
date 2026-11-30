@@ -1,6 +1,8 @@
 package dev.sharedledger.presentation
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
@@ -11,6 +13,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -23,11 +28,15 @@ import dev.sharedledger.domain.*
 import java.time.LocalDate
 import java.math.BigDecimal
 import java.math.RoundingMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private enum class BudgetInput { RATE, AMOUNT, REFERENCE }
 
 @Composable
-fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry: Entry?, duplicate: Boolean, feeAccount: String? = null, navigateBack: () -> Unit) {
+fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry: Entry?, duplicate: Boolean,
+                 feeAccount: String? = null, prefill: Template? = null, payment: Pair<String, LocalDate>? = null,
+                 navigateBack: () -> Unit) {
     val budget = state.budget ?: return
     val editing = entry != null && !duplicate
     val accounts = remember(state.ledger.accounts, entry) {
@@ -39,19 +48,19 @@ fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry
         state.ledger.categories.filter { it.type == type && (!it.archived || it.id == entry?.categoryId) }
             .sortedWith(compareByDescending<Category> { recent[it.id] ?: 0 }.thenBy { it.order })
     }
-    var accountId by rememberSaveable { mutableStateOf(entry?.accountId ?: feeAccount ?: state.preferences.lastAccount
+    var accountId by rememberSaveable { mutableStateOf(entry?.accountId ?: prefill?.accountId ?: feeAccount ?: state.preferences.lastAccount
         ?.takeIf { last -> accounts.any { it.id == last } } ?: accounts.firstOrNull()?.id) }
-    if (accounts.none { it.id == accountId }) accountId = accounts.firstOrNull()?.id
+    if (accounts.none { it.id == accountId }) accountId = if (prefill == null) accounts.firstOrNull()?.id else null
     val account = accounts.find { it.id == accountId }
-    var categoryId by rememberSaveable { mutableStateOf(entry?.categoryId ?: feeAccount?.let {
+    var categoryId by rememberSaveable { mutableStateOf(entry?.categoryId ?: prefill?.categoryId?.takeIf { id -> categories.any { it.id == id } } ?: feeAccount?.let {
         categories.firstOrNull { category -> category.name == "Taxes & Fees" }?.id
     }) }
     var dateText by rememberSaveable { mutableStateOf(if (duplicate) LocalDate.now().toString() else entry?.date ?: LocalDate.now().toString()) }
     val date = LocalDate.parse(dateText)
-    var currencyOverride by rememberSaveable { mutableStateOf(entry?.currency) }
+    var currencyOverride by rememberSaveable { mutableStateOf(entry?.currency ?: prefill?.currency) }
     val currency = if (type == EntryType.TRANSFER) account?.currency ?: budget.currency else currencyOverride ?: account?.currency ?: budget.currency
-    var amountText by rememberSaveable { mutableStateOf(entry?.amount.orEmpty()) }
-    var note by rememberSaveable { mutableStateOf(entry?.note ?: if (feeAccount != null) "Bank fee" else "") }
+    var amountText by rememberSaveable { mutableStateOf((entry?.amount ?: prefill?.amount).orEmpty()) }
+    var note by rememberSaveable { mutableStateOf(entry?.note ?: prefill?.note ?: if (feeAccount != null) "Bank fee" else "") }
     var payer by rememberSaveable { mutableStateOf(entry?.payer ?: vm.repository.principal.value.takeIf { budget.principal != null }) }
     var destinationId by rememberSaveable { mutableStateOf(entry?.destinationId) }
     val destinations = accounts.filter { it.id != accountId }
@@ -66,6 +75,20 @@ fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry
     var initialBudgetText by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val amountFocus = remember { FocusRequester() }
+    var focusAmount by rememberSaveable { mutableStateOf(prefill != null && prefill.amount == null) }
+    LaunchedEffect(focusAmount) {
+        if (focusAmount) {
+            amountFocus.requestFocus()
+            keyboard?.show()
+            focusAmount = false
+        }
+    }
+    val notes by produceState(emptyList(), state.ledger.entries, budget.id, categoryId, type) {
+        value = categoryId?.let { selected ->
+            withContext(Dispatchers.Default) { noteSuggestions(state.ledger.entries, budget.id, selected, type) }
+        }.orEmpty()
+    }
     val editingActual = editing && entry?.bankConversion?.source == BankSource.BANK_ACTUAL
     val editingEntered = editing && entry?.bankConversion?.source == BankSource.ENTERED_AMOUNT
     var enteredAmount by rememberSaveable { mutableStateOf(entry?.accountAmount.takeIf { editingActual || editingEntered }) }
@@ -159,7 +182,7 @@ fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry
     val canSave = allowed && !busy && original != null && account != null &&
         !budgetError && (!useReference || budgetPreview != null) &&
         (!correctionNeedsConfirmation && (enteredAmount == null || pair == null || validEntered != null)) &&
-        (if (type == EntryType.TRANSFER) destination != null else categoryId != null) &&
+        (if (type == EntryType.TRANSFER) destination != null else categories.any { it.id == categoryId }) &&
         (receivedCurrency == null || receivedAmount?.forCurrency(receivedCurrency)?.isBudgetMagnitude() == true)
 
     fun submit() {
@@ -174,7 +197,9 @@ fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry
             destinationId, receivedAmount, accountRate, budgetValuation,
             validEntered.takeIf { pair != null && enteredAmount != null }, bankConfirmed && pair != null)
         vm.execute("Transaction saved", navigateBack) {
-            vm.repository.saveEntry(budget.id, draft, entry?.id.takeIf { editing }, !vm.rateNetwork.available() && date <= LocalDate.now())
+            val offline = !vm.rateNetwork.available() && date <= LocalDate.now()
+            if (payment == null) vm.repository.saveEntry(budget.id, draft, entry?.id.takeIf { editing }, offline)
+            else vm.planning.complete(budget.id, payment.first, payment.second, draft, offline)
         }
     }
 
@@ -187,8 +212,24 @@ fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (entry == null && payment == null && type != EntryType.TRANSFER) {
+                TemplateShortcut(state.copy(ledger = state.ledger.copy(plans = state.ledger.plans.filter {
+                    it.kind == PlanKind.TEMPLATE && it.read<Template>().type == type
+                })), type) { _, template ->
+                    accountId = template.accountId.takeIf { id -> accounts.any { it.id == id } }
+                    categoryId = template.categoryId.takeIf { id -> categories.any { it.id == id } }
+                    currencyOverride = template.currency
+                    amountText = template.amount.orEmpty()
+                    dateText = LocalDate.now().toString()
+                    note = template.note
+                    manualAccount = ""
+                    clearBudgetInput()
+                    clearBankInput()
+                    focusAmount = template.amount == null
+                }
+            }
             AmountField(stringResource(R.string.editor_transaction_amount, currency), amountText, { changeOriginal(it) },
-                Modifier.fillMaxWidth(), tag = "transaction-amount", enabled = allowed,
+                Modifier.fillMaxWidth().focusRequester(amountFocus), tag = "transaction-amount", enabled = allowed,
                 isError = amountText.isNotBlank() && original == null,
                 calculatorValue = { originalAmount(it).takeIf(BigDecimal::isBudgetMagnitude) })
             if (budgetPair != null) {
@@ -276,6 +317,12 @@ fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry
                     { members[it] ?: "Select payer" }, Modifier.fillMaxWidth()) { payer = it }
             }
             Field(tr("Note (optional)"), note, { if (it.length <= 2000) note = it }, singleLine = false)
+            if (notes.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(notes) { previous ->
+                    SuggestionChip({ note = previous }, { Text(previous, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        Modifier.widthIn(max = 190.dp))
+                }
+            }
             if (pair != null) {
                 TextButton({ showRates = !showRates }) {
                     Text(tr(if (showRates) "Hide manual rate" else "Manual exchange rate"))

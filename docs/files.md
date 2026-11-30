@@ -45,3 +45,9 @@ An external row's ID is used for duplicate detection. Without source IDs, each o
 Use a full JSON backup to retain bank confirmation and rate-source metadata. CSV keeps its existing transaction columns.
 
 Version 1 JSON also carries the optional `budgetRateConfirmedAt` timestamp alongside the existing budget amount, rate, rate date, and rate source. A full restore keeps the confirmation. A merge preserves the recorded manual valuation for matching budget currencies and leaves the destination’s default rates independent.
+
+### Planning data in JSON backups
+
+Full JSON exports include templates, spending limits, savings goals, contributions, payment schedules, and recorded occurrences visible to the exporting user. Previous JSON backups without planning data are still supported. A date-filtered export includes the planning definitions. A completed occurrence whose transaction falls outside that export is omitted, and a goal contribution keeps its amount if an excluded transfer link is removed. CSV continues to export ordinary transactions.
+
+Restore a complete backup to keep the relationships together. When merging into another budget, the import preview can flag overlapping limits, mismatched budget currencies, or conflicting history. Payment assignments are cleared when moving to a different budget so an existing assignment cannot target an unrelated member.

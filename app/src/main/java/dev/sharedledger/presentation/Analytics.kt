@@ -145,6 +145,7 @@ fun AnalyticsScreen(state: LedgerState, vm: LedgerViewModel, drill: (EntryType, 
         }
         item("account-history") { AccountHistoryPanel(state) }
         item("category-history") { CategoryHistoryPanel(state, currency) }
+        item("period-comparison") { PeriodComparisonPanel(state) }
     }
 }
 

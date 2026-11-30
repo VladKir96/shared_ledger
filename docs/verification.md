@@ -163,3 +163,26 @@ python3 -m unittest discover -s scripts/tests
 ```
 
 The public GitHub origin and its empty release history were verified with read-only requests. The stable manifest and the signed update remain available locally for manual publication. Live update discovery requires that publication. [Publication and signing guide](setup-guide.md#building-and-publishing-sharedledger-releases)
+
+## Planning and expense comparison
+
+Run the Android checks and build.
+
+```sh
+./gradlew testDebugUnitTest lintDebug
+./gradlew assembleDebug
+./gradlew connectedDebugAndroidTest
+```
+
+The planning tests use synthetic data. They cover note ranking, current and historical limit arithmetic, original goal and converted amounts, month-end recurrence, offline duplicate completion, Room 7 → 8, JSON round trips, and expense comparison with currency, account, and member filters. `PlanningUiTest` checks template prefilling, note chips, Planning navigation, and the Analytics comparison. To save its screens into the emulator's app cache, pass `-Pandroid.testInstrumentationRunnerArguments.planningScreenshots=true`.
+
+On a disposable Supabase installation, apply the migrations and run `supabase/tests/planning.sql` with `psql -v ON_ERROR_STOP=1`. The SQL fixtures roll back. They check private visibility and membership revocation, role enforcement, old-client snapshots and push registration, linked occurrence races and retries, and notification preference and delivery checks.
+
+For a two-device cloud acceptance test, use separate authenticated members of the same test budget.
+
+1. Enable planning alerts on each device. Add a private template and goal on A. Verify that B cannot see them. Add a shared goal and confirm that B can see it.
+2. Set an expense limit with 80%, 90%, and 100% thresholds. Enter a converted expense that crosses all three. Verify a single highest-threshold alert, then edit the same transaction and verify that the same threshold does not alert again. Disable ordinary expense alerts on B to confirm planning alerts remain independent.
+3. Contribute to the shared goal from A. Confirm that B receives a contribution alert and that the account balance stays the same. Check that contribution alerts exclude their authors. A milestone alert can also be sent when a contribution reaches a threshold.
+4. Schedule a shared payment assigned to B with a same-day reminder and verify that A does not receive the assignment reminder. Repeat with an unassigned payment and both members opted in. Complete or skip an occurrence and verify that it no longer generates reminders.
+5. Put both devices offline and complete the same occurrence, or link it on one device and record a new entry on the other. Reconnect and verify both devices converge on one completed occurrence and one linked actual transaction. Inspect the existing sync status for any rejected draft.
+6. Revoke a member and verify that a subsequent sync removes access to the plans and that notification details are unavailable.

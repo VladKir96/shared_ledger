@@ -5,6 +5,15 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface LedgerDao {
+    @Query("SELECT * FROM planning_records WHERE budgetId = :budget ORDER BY createdAt, id")
+    fun planningFlow(budget: String): Flow<List<PlanningRecord>>
+    @Query("SELECT * FROM planning_records WHERE budgetId = :budget ORDER BY createdAt, id")
+    suspend fun planning(budget: String): List<PlanningRecord>
+    @Query("SELECT * FROM planning_records WHERE id = :id")
+    suspend fun plan(id: String): PlanningRecord?
+    @Query("DELETE FROM planning_records WHERE id = :id")
+    suspend fun removePlan(id: String)
+    @Upsert suspend fun put(value: PlanningRecord)
     @Query("SELECT * FROM budgets WHERE deletedAt IS NULL AND (principal IS NULL OR principal = :principal) ORDER BY createdAt, id")
     fun budgets(principal: String?): Flow<List<Budget>>
     @Query("SELECT * FROM budgets WHERE id = :id")
@@ -155,8 +164,8 @@ interface LedgerDao {
 @Database(
     entities = [Budget::class, Account::class, Category::class, Entry::class, Rule::class, Rate::class, Member::class,
         Preferences::class, PendingChange::class, RemoteVersion::class, RateCheck::class, RateSyncRecord::class, ImportLink::class,
-        BankLearningReset::class, SyncCheckpoint::class],
-    version = 7,
+        BankLearningReset::class, SyncCheckpoint::class, PlanningRecord::class],
+    version = 8,
     exportSchema = true
 )
 @TypeConverters(BankConversionConverter::class)
@@ -164,6 +173,13 @@ abstract class LedgerDatabase : RoomDatabase() {
     abstract fun ledger(): LedgerDao
 
     companion object {
+        val MIGRATION_7_8 = object : androidx.room.migration.Migration(7, 8) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS planning_records (id TEXT NOT NULL, budgetId TEXT NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL, creator TEXT, shared INTEGER NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, deletedAt INTEGER, PRIMARY KEY (id), FOREIGN KEY (budgetId) REFERENCES budgets (id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_planning_records_budgetId_kind ON planning_records (budgetId, kind)")
+                db.execSQL("DELETE FROM remote_versions WHERE kind = 'snapshot'")
+            }
+        }
         val MIGRATION_6_7 = object : androidx.room.migration.Migration(6, 7) {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE entries ADD COLUMN budgetRateConfirmedAt INTEGER")

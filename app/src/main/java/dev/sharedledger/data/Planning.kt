@@ -1,0 +1,250 @@
+package dev.sharedledger.data
+
+import androidx.room.withTransaction
+import dev.sharedledger.domain.*
+import kotlinx.serialization.encodeToString
+import java.math.BigDecimal
+import java.math.MathContext
+import java.time.LocalDate
+import javax.inject.Inject
+
+class Planning @Inject constructor(private val repo: LedgerRepository, private val rates: Rates) {
+    private val dao get() = repo.dao
+
+    suspend fun saveTemplate(budgetId: String, id: String, item: Template, shared: Boolean) = repo.db.withTransaction {
+        val budget = repo.writable(budgetId)
+        checkCategory(budgetId, item.categoryId, item.type)
+        checkAccount(budgetId, item.accountId)
+        val currency = item.currency.validCurrency()
+        write(budget, id, PlanKind.TEMPLATE, item.copy(name = item.name.cleanName(),
+            amount = item.amount?.let { positive(it, currency).storage() }, note = item.note.checkedNote()), shared)
+    }
+
+    suspend fun reorderTemplates(budgetId: String, ids: List<String>) = repo.db.withTransaction {
+        val budget = repo.writable(budgetId)
+        require(ids.distinct().size == ids.size)
+        ids.forEachIndexed { index, id ->
+            val old = active(budget, id, PlanKind.TEMPLATE)
+            val item = old.read<Template>()
+            if (item.order != index) write(budget, id, old.kind, item.copy(order = index), old.shared)
+        }
+    }
+
+    suspend fun saveLimit(budgetId: String, id: String, item: SpendingLimit, futureOnly: Boolean = false,
+                          today: LocalDate = LocalDate.now()) = repo.db.withTransaction {
+        val budget = repo.writable(budgetId)
+        checkCategory(budgetId, item.categoryId, EntryType.EXPENSE)
+        require(item.currency == budget.currency)
+        val start = LocalDate.parse(item.start)
+        val end = item.end?.let(LocalDate::parse)
+        require((end == null || end >= start) && (item.period != LimitPeriod.CUSTOM || end != null)) {
+            "Check the start and end dates."
+        }
+        require(item.thresholds.all { it in setOf(80, 90, 100) })
+        val old = dao.plan(id)?.let { active(budget, id, PlanKind.LIMIT).read<SpendingLimit>() }
+        val window = old?.window(today)
+        require(old == null || !old.repeats || old.effectiveEnd() >= today ||
+            item.copy(archived = old.archived, replaces = old.replaces) == old) {
+            "Add a new limit to keep the completed periods unchanged."
+        }
+        val cut = window?.let { if (futureOnly) requireNotNull(it.to).plusDays(1) else requireNotNull(it.from) }
+        val split = old != null && cut != null && cut > LocalDate.parse(old.start)
+        val replacement = item.copy(amount = positive(item.amount, budget.currency).storage(),
+            start = cut?.let { maxOf(it, start).toString() } ?: item.start, replaces = if (split) id else old?.replaces)
+        require(replacement.end == null || replacement.end >= replacement.start) { "Check the start and end dates." }
+        require(records(budget, PlanKind.LIMIT).filter { it.id != id }
+            .none { limitsOverlap(it.read(), replacement) }) { "This category already has an overlapping spending limit." }
+        if (split) {
+            val before = requireNotNull(cut).minusDays(1)
+            write(budget, id, PlanKind.LIMIT, requireNotNull(old).copy(end = before.toString()), budget.principal != null)
+        }
+        write(budget, if (split) id() else id, PlanKind.LIMIT, replacement, budget.principal != null)
+    }
+
+    suspend fun saveGoal(budgetId: String, id: String, item: SavingsGoal, shared: Boolean) = repo.db.withTransaction {
+        val budget = repo.writable(budgetId)
+        val currency = item.currency.validCurrency()
+        item.targetDate?.let(LocalDate::parse)
+        item.accountId?.let { checkAccount(budgetId, it) }
+        val old = dao.plan(id)?.let { active(budget, id, PlanKind.GOAL) }
+        if (old != null && records(budget, PlanKind.CONTRIBUTION).any { it.read<GoalContribution>().goalId == id }) {
+            require(old.shared == shared && old.read<SavingsGoal>().currency == currency) {
+                "Visibility and currency are fixed once a goal has contributions."
+            }
+        }
+        write(budget, id, PlanKind.GOAL, item.copy(name = item.name.cleanName(), description = item.description.checkedNote(),
+            amount = positive(item.amount, currency).storage()), shared)
+    }
+
+    suspend fun suggestedContributionRate(from: String, to: String, day: LocalDate): String? =
+        if (from == to) "1" else rates.cached(from, to, day, allowOlder = true)?.value
+
+    suspend fun saveContribution(budgetId: String, id: String, goalId: String, amount: String, currency: String,
+                                 rate: String, date: LocalDate, note: String, accountId: String?, entryId: String?) =
+        repo.db.withTransaction {
+            val budget = repo.writable(budgetId)
+            val parent = active(budget, goalId, PlanKind.GOAL)
+            val goal = parent.read<SavingsGoal>()
+            require(goal.status != GoalStatus.ARCHIVED) { "Reopen the goal before recording a contribution." }
+            currency.validCurrency()
+            accountId?.let { checkAccount(budgetId, it) }
+            val raw = requireNotNull(parseCurrencyInput(amount)).forCurrency(currency)
+            val quote = if (currency == goal.currency) BigDecimal.ONE else requireNotNull(parseValuationRate(rate)) {
+                "Confirm an exchange rate for this contribution."
+            }
+            val converted = raw.multiply(quote, MathContext.DECIMAL128).forCurrency(goal.currency)
+            require(converted.abs().isBudgetMagnitude()) { "Enter a valid contribution amount." }
+            val previous = dao.plan(id)?.let { active(budget, id, PlanKind.CONTRIBUTION).read<GoalContribution>() }
+            require(previous == null || previous.goalId == goalId)
+            val contributions = records(budget, PlanKind.CONTRIBUTION).filter { it.id != id }.map { it.read<GoalContribution>() }
+            val balance = contributions.filter { it.goalId == goalId }
+                .fold(converted) { total, current -> total + current.goalAmount.decimal() }
+            require(balance.signum() >= 0) { "The withdrawal exceeds the amount allocated to this goal." }
+            if (entryId != null) {
+                val entry = requireNotNull(dao.entry(entryId))
+                require(converted.signum() > 0 && entry.budgetId == budgetId && entry.deletedAt == null &&
+                    entry.type == EntryType.TRANSFER && (goal.accountId == null || entry.destinationId == goal.accountId) &&
+                    contributions.none { it.entryId == entryId }) { "Choose an unused transfer into the savings account." }
+            }
+            write(budget, id, PlanKind.CONTRIBUTION, GoalContribution(goalId, raw.storage(), currency, converted.storage(),
+                quote.storage(), date.toString(), note.checkedNote(), accountId, entryId, previous?.originalContributor), parent.shared)
+        }
+
+    suspend fun savePayment(budgetId: String, id: String, item: PlannedPayment, shared: Boolean) = repo.db.withTransaction {
+        val budget = repo.writable(budgetId)
+        checkCategory(budgetId, item.categoryId, item.type)
+        item.accountId?.let { checkAccount(budgetId, it) }
+        val start = LocalDate.parse(item.start)
+        require(item.end == null || LocalDate.parse(item.end) >= start) { "Check the start and end dates." }
+        require(item.interval in 1..366 && (item.reminderDays == null || item.reminderDays in 0..365))
+        require(item.assignee == null || shared && dao.member(budgetId, item.assignee)?.active == true) {
+            "Choose an active budget member."
+        }
+        val old = dao.plan(id)?.let { active(budget, id, PlanKind.PAYMENT) }
+        if (old != null && records(budget, PlanKind.OCCURRENCE).any { it.read<PaymentOccurrence>().paymentId == id }) {
+            val prior = old.read<PlannedPayment>()
+            require(old.shared == shared && item.start == prior.start && item.frequency == prior.frequency &&
+                item.interval == prior.interval && item.type == prior.type) { "Create a new payment to change an executed schedule." }
+        }
+        val currency = item.currency.validCurrency()
+        write(budget, id, PlanKind.PAYMENT, item.copy(name = item.name.cleanName(), note = item.note.checkedNote(),
+            amount = positive(item.amount, currency).storage()), shared)
+    }
+
+    suspend fun skip(budgetId: String, id: String, day: LocalDate, status: PaymentStatus) = repo.db.withTransaction {
+        require(status == PaymentStatus.SKIPPED || status == PaymentStatus.CANCELLED)
+        val budget = repo.writable(budgetId)
+        val plan = payment(budget, id, day)
+        require(dao.plan(occurrenceId(id, day))?.read<PaymentOccurrence>()?.status != PaymentStatus.COMPLETED) {
+            "This payment has already been recorded."
+        }
+        write(budget, occurrenceId(id, day), PlanKind.OCCURRENCE, PaymentOccurrence(id, day.toString(), status), plan.shared)
+    }
+
+    suspend fun complete(budgetId: String, id: String, day: LocalDate, draft: EntryDraft, offline: Boolean) =
+        repo.db.withTransaction {
+            val budget = repo.writable(budgetId)
+            val plan = payment(budget, id, day)
+            require(draft.type == plan.read<PlannedPayment>().type)
+            val key = occurrenceId(id, day)
+            val existing = dao.plan(key)?.read<PaymentOccurrence>()
+            if (existing?.status == PaymentStatus.COMPLETED) return@withTransaction
+            require(existing == null) { "This payment has already been closed." }
+            val account = checkAccount(budgetId, draft.accountId)
+            val entryId = occurrenceId(key, day)
+            val occurrence = PaymentOccurrence(id, day.toString(), PaymentStatus.COMPLETED, entryId)
+            val prior = dao.entry(entryId)
+            require(prior?.deletedAt == null)
+            if (prior == null) {
+                val entry = repo.prepare(budget, account, draft, allowOlder = offline).copy(id = entryId)
+                repo.store(budget, entry, payment = occurrence)
+            }
+            write(budget, key, PlanKind.OCCURRENCE, occurrence, plan.shared)
+        }
+
+    suspend fun link(budgetId: String, id: String, day: LocalDate, entryId: String) = repo.db.withTransaction {
+        val budget = repo.writable(budgetId)
+        val plan = payment(budget, id, day)
+        val key = occurrenceId(id, day)
+        val old = dao.plan(key)?.read<PaymentOccurrence>()
+        if (old?.status == PaymentStatus.COMPLETED && old.entryId == entryId) return@withTransaction
+        require(old == null) { "This payment has already been closed." }
+        val entry = requireNotNull(dao.entry(entryId))
+        require(entry.budgetId == budgetId && entry.deletedAt == null && entry.type == plan.read<PlannedPayment>().type &&
+            records(budget, PlanKind.OCCURRENCE).none { it.read<PaymentOccurrence>().entryId == entryId }) {
+            "Choose an unused transaction of the same type."
+        }
+        write(budget, key, PlanKind.OCCURRENCE, PaymentOccurrence(id, day.toString(), PaymentStatus.COMPLETED, entryId), plan.shared)
+    }
+
+    suspend fun delete(budgetId: String, id: String) = repo.db.withTransaction {
+        val budget = repo.writable(budgetId)
+        val old = requireNotNull(dao.plan(id))
+        require(old.visibleIn(budget) && old.deletedAt == null)
+        if (old.kind == PlanKind.CONTRIBUTION) {
+            val goal = old.read<GoalContribution>().goalId
+            val balance = records(budget, PlanKind.CONTRIBUTION).filter { it.id != id }
+                .map { it.read<GoalContribution>() }.filter { it.goalId == goal }
+                .fold(BigDecimal.ZERO) { total, current -> total + current.goalAmount.decimal() }
+            require(balance.signum() >= 0) { "Record a replacement contribution before deleting this allocation." }
+        }
+        if (old.kind == PlanKind.GOAL) {
+            records(budget, PlanKind.CONTRIBUTION).filter { it.read<GoalContribution>().goalId == id }
+                .sortedBy { it.read<GoalContribution>().goalAmount.decimal() }.forEach { tombstone(budget, it) }
+        }
+        tombstone(budget, old)
+    }
+
+    private suspend fun tombstone(budget: Budget, record: PlanningRecord) {
+        val now = System.currentTimeMillis()
+        repo.store(budget, record.copy(updatedAt = now, deletedAt = now))
+    }
+
+    private suspend fun payment(budget: Budget, id: String, day: LocalDate): PlanningRecord =
+        active(budget, id, PlanKind.PAYMENT).also {
+            require(it.read<PlannedPayment>().occurrenceDates(day, day).isNotEmpty()) { "This occurrence no longer exists." }
+        }
+
+    private suspend fun records(budget: Budget, kind: String) =
+        dao.planning(budget.id).filter { it.kind == kind && it.deletedAt == null && it.visibleIn(budget) }
+
+    private suspend fun active(budget: Budget, id: String, kind: String) =
+        requireNotNull(dao.plan(id)?.takeIf { it.kind == kind && it.deletedAt == null && it.visibleIn(budget) }) {
+            "This planning record is unavailable."
+        }
+
+    private suspend inline fun <reified T> write(budget: Budget, id: String, kind: String, item: T, shared: Boolean) {
+        require(java.util.UUID.fromString(id).toString() == id)
+        require(!shared || budget.principal != null) { "Sharing requires a shared budget." }
+        val old = dao.plan(id)
+        val now = System.currentTimeMillis()
+        require(old == null || old.kind == kind && old.visibleIn(budget) && old.deletedAt == null)
+        require(old == null || old.shared == shared || old.creator == budget.principal) {
+            "Only the creator can change visibility."
+        }
+        repo.store(budget, PlanningRecord(id, budget.id, kind, ledgerJson.encodeToString(item),
+            old?.creator ?: budget.principal, shared, old?.createdAt ?: now, now))
+    }
+
+    private suspend fun checkAccount(budget: String, id: String) =
+        requireNotNull(dao.account(id)?.takeIf { it.budgetId == budget && !it.archived && it.deletedAt == null }) {
+            "Choose an active account."
+        }
+
+    private suspend fun checkCategory(budget: String, id: String, type: EntryType) {
+        require(type != EntryType.TRANSFER)
+        require(dao.category(id)?.let { it.budgetId == budget && it.type == type && !it.archived && it.deletedAt == null } == true) {
+            "Choose an active category."
+        }
+    }
+
+    private fun positive(text: String, currency: String): BigDecimal =
+        requireNotNull(parseCurrencyInput(text)?.forCurrency(currency)?.takeIf { it.isBudgetMagnitude() }) {
+            "Enter a positive amount."
+        }
+
+    private fun String.checkedNote(): String = trim().also { require(it.length <= 2000) }
+}
+
+internal fun PlanningRecord.visibleIn(budget: Budget): Boolean =
+    budgetId == budget.id && ((shared && budget.principal != null) || creator == budget.principal)

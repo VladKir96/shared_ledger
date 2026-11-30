@@ -16,6 +16,7 @@ import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import dev.sharedledger.MainActivity
+import dev.sharedledger.push.PlanningNotices
 import dev.sharedledger.R
 import dev.sharedledger.data.LedgerRepository
 import dev.sharedledger.data.Recurring
@@ -36,6 +37,7 @@ import javax.inject.Singleton
 interface WorkerDependencies {
     fun engine(): SyncEngine
     fun recurring(): Recurring
+    fun planningNotices(): PlanningNotices
     fun auth(): CloudAuth
     fun rateRefresh(): RateRefresh
     fun rateNetwork(): RateNetwork
@@ -53,6 +55,7 @@ class RecurringWorker(context: Context, params: WorkerParameters) : CoroutineWor
         val deps = EntryPointAccessors.fromApplication(applicationContext, WorkerDependencies::class.java)
         deps.auth().restore()
         val reminders = deps.recurring().runDue()
+        deps.planningNotices().scan()
         val context = applicationContext
         val canNotify = Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         if (canNotify && reminders.isNotEmpty()) {
@@ -89,6 +92,10 @@ class Background @Inject constructor(
         manager.enqueueUniquePeriodicWork("ledger-recurring-periodic", ExistingPeriodicWorkPolicy.KEEP,
             PeriodicWorkRequestBuilder<RecurringWorker>(12, TimeUnit.HOURS).build())
         RateWork.periodic(context)
+        scope.launch {
+            repository.db.invalidationTracker.createFlow("entries", "planning_records", emitInitialState = false)
+                .debounce(300).collect { enqueueRecurring(context) }
+        }
         scope.launch {
             var previous = emptySet<Triple<String, String, String>>()
             repository.principal.flatMapLatest(repository.dao::unconvertedEntries).map { entries ->
@@ -135,7 +142,7 @@ class Background @Inject constructor(
     fun foreground() {
         scope.launch { rateRefresh.applyCachedPending() }
         RateWork.enqueue(context)
-        manager.enqueueUniqueWork("ledger-recurring-immediate", ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<RecurringWorker>().build())
+        enqueueRecurring(context)
         if (api.configured && auth.session.value != null) enqueueSync(context)
     }
 
@@ -183,6 +190,10 @@ class Background @Inject constructor(
     }
 
     companion object {
+        fun enqueueRecurring(context: Context) {
+            WorkManager.getInstance(context).enqueueUniqueWork("ledger-recurring-immediate", ExistingWorkPolicy.APPEND_OR_REPLACE,
+                OneTimeWorkRequestBuilder<RecurringWorker>().build())
+        }
         private val network = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
         fun enqueueSync(context: Context) {
             WorkManager.getInstance(context).enqueueUniqueWork("ledger-sync-immediate", ExistingWorkPolicy.APPEND_OR_REPLACE,

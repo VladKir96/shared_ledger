@@ -52,6 +52,7 @@ internal fun NotificationSettings(state: LedgerState, vm: LedgerViewModel) {
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         permitted = push.permitted
         push.enqueue()
+        dev.sharedledger.sync.Background.enqueueRecurring(context)
     }
     LifecycleResumeEffect(owner) {
         permitted = push.permitted
@@ -93,7 +94,7 @@ internal fun NotificationSettings(state: LedgerState, vm: LedgerViewModel) {
         item {
             Panel {
                 Text(stringResource(if (permitted) R.string.push_permission_on else R.string.push_permission_off))
-                if (push.configured) TextButton(onClick = {
+                TextButton(onClick = {
                     val activity = context as? Activity
                     if (!permitted && Build.VERSION.SDK_INT >= 33 && !push.permissionAsked &&
                         (activity == null || !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS))) {
@@ -117,6 +118,9 @@ internal fun NotificationSettings(state: LedgerState, vm: LedgerViewModel) {
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
         }
+        items(state.budgets, key = { "planning:${it.id}" }) { budget ->
+            BudgetPlanningNotifications(budget, vm, permitted, refresh)
+        }
         model?.let { loaded ->
             item {
                 Panel {
@@ -136,6 +140,55 @@ internal fun NotificationSettings(state: LedgerState, vm: LedgerViewModel) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun BudgetPlanningNotifications(budget: dev.sharedledger.data.Budget, vm: LedgerViewModel, permitted: Boolean, refresh: Int) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var local by remember(budget.id) { mutableStateOf(vm.planningNotices.enabled(budget.id)) }
+    var remote by remember(budget.id, budget.principal) { mutableStateOf<Boolean?>(null) }
+    var busy by remember(budget.id) { mutableStateOf(false) }
+    var error by remember(budget.id) { mutableStateOf(false) }
+    val cloud = budget.principal != null
+    LaunchedEffect(budget.id, budget.principal, refresh) {
+        if (!cloud || !vm.push.configured) return@LaunchedEffect
+        try {
+            remote = vm.push.planningSettings(budget.id)
+            error = false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            error = true
+        }
+    }
+    Panel {
+        Text(budget.name, style = MaterialTheme.typography.titleMedium)
+        SettingSwitch(R.string.plan_notifications, if (cloud) remote == true else local,
+            !busy && (!cloud || remote != null)) { enabled ->
+            if (!cloud) {
+                vm.planningNotices.setEnabled(budget.id, enabled)
+                local = enabled
+                dev.sharedledger.sync.Background.enqueueRecurring(context)
+            } else {
+                busy = true
+                scope.launch {
+                    try {
+                        remote = vm.push.planningSettings(budget.id, enabled)
+                        error = false
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        error = true
+                    } finally {
+                        busy = false
+                    }
+                }
+            }
+        }
+        if (error) Text(stringResource(R.string.push_settings_failed), color = MaterialTheme.colorScheme.error)
+        if (!permitted) Text(stringResource(R.string.push_permission_off))
     }
 }
 

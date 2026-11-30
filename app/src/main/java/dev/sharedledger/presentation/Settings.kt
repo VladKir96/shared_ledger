@@ -50,6 +50,7 @@ fun SettingsScreen(state: LedgerState, vm: LedgerViewModel, openUpdates: Boolean
                 "Categories" -> Categories(state, vm)
                 "Appearance" -> Appearance(state, vm)
                 "Notifications" -> NotificationSettings(state, vm)
+                "Transaction templates" -> TemplatesScreen(state, vm)
                 "About" -> Column(Modifier.padding(18.dp)) {
                     Panel { SettingsLink("App Updates", "Check and install new versions", Icons.Outlined.SystemUpdate, ::toggle) }
                 }
@@ -65,6 +66,7 @@ fun SettingsScreen(state: LedgerState, vm: LedgerViewModel, openUpdates: Boolean
                 SettingsLink("Budgets", state.budget?.name ?: "Create a budget", Icons.Outlined.AccountBalanceWallet, ::toggle)
                 SettingsLink("Accounts", "Balances and wallets", Icons.Outlined.AccountBalance, ::toggle)
                 SettingsLink("Categories", "Expense and income categories", Icons.Outlined.Category, ::toggle)
+                SettingsLink("Transaction templates", "Reuse frequent transactions", Icons.Outlined.Bookmarks, ::toggle)
                 AdditionalSettingsLinks(::toggle)
             }
         }
@@ -360,7 +362,7 @@ fun IconColor(icon: String, onIcon: (String) -> Unit, color: Long, onColor: (Lon
 
 @Composable
 fun EditDialog(title: String, dismiss: () -> Unit, enabled: Boolean, save: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    AlertDialog(onDismissRequest = dismiss, title = { Text(title) },
+    AlertDialog(onDismissRequest = dismiss, title = { Text(tr(title)) },
         text = { Column(Modifier.heightIn(max = 470.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp), content = content) },
         dismissButton = { TextButton(dismiss) { Text(tr("Cancel")) } },

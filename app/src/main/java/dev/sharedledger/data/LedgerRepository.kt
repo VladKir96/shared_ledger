@@ -8,6 +8,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonObject
 import java.math.BigDecimal
 import java.math.MathContext
 import java.math.RoundingMode
@@ -20,7 +23,8 @@ data class Ledger(
     val categories: List<Category> = emptyList(),
     val entries: List<Entry> = emptyList(),
     val rules: List<Rule> = emptyList(),
-    val members: List<Member> = emptyList()
+    val members: List<Member> = emptyList(),
+    val plans: List<PlanningRecord> = emptyList()
 )
 
 data class EntryDraft(
@@ -41,7 +45,7 @@ class LedgerRepository @Inject constructor(val db: LedgerDatabase, private val r
         dao.accountsFlow(budget), dao.categoriesFlow(budget), dao.entriesFlow(budget), dao.rulesFlow(budget), dao.members(budget)
     ) { accounts, categories, entries, rules, members ->
         Ledger(accounts.filter { it.deletedAt == null }, categories.filter { it.deletedAt == null }, entries, rules, members)
-    }.flowOn(Dispatchers.IO)
+    }.combine(dao.planningFlow(budget)) { ledger, records -> ledger.copy(plans = records) }.flowOn(Dispatchers.IO)
 
     suspend fun purgePrincipal(user: String) = db.withTransaction {
         dao.protectedBudgets(user).forEach { purgeBudget(it.id) }
@@ -101,6 +105,9 @@ class LedgerRepository @Inject constructor(val db: LedgerDatabase, private val r
         dao.categories(budgetId).forEach { store(cloud, it) }
         dao.rules(budgetId).forEach { store(cloud, it.copy(creator = user, payer = user)) }
         dao.entries(budgetId).forEach { store(cloud, it.copy(creator = user, payer = user)) }
+        dao.planning(budgetId).filter { it.deletedAt == null }.forEach {
+            store(cloud, it.copy(creator = user, shared = it.kind == PlanKind.LIMIT))
+        }
     }
 
     suspend fun updateBudget(value: Budget) = db.withTransaction {
@@ -349,13 +356,15 @@ class LedgerRepository @Inject constructor(val db: LedgerDatabase, private val r
         return budget
     }
 
-    internal suspend fun store(budget: Budget, value: LedgerRecord, rateOnly: Boolean = false, imported: Boolean = false) {
-        val (kind, body) = when (value) {
+    internal suspend fun store(budget: Budget, value: LedgerRecord, rateOnly: Boolean = false, imported: Boolean = false,
+                               payment: PaymentOccurrence? = null) {
+        val (kind, encoded) = when (value) {
             is Budget -> { dao.put(value); "budget" to ledgerJson.encodeToString(value) }
             is Account -> { dao.put(value); "account" to ledgerJson.encodeToString(value) }
             is Category -> { dao.put(value); "category" to ledgerJson.encodeToString(value) }
             is Entry -> { dao.put(value); "entry" to ledgerJson.encodeToString(value) }
             is Rule -> { dao.put(value); "rule" to ledgerJson.encodeToString(value) }
+            is PlanningRecord -> { dao.put(value); "planning" to ledgerJson.encodeToString(value) }
             else -> error("Unknown record")
         }
         if (budget.principal != null) {
@@ -363,11 +372,16 @@ class LedgerRepository @Inject constructor(val db: LedgerDatabase, private val r
             require(pending?.principal == null || pending.principal == budget.principal) {
                 "This record has pending changes from another signed-in account."
             }
+            val completion = payment?.let { ledgerJson.encodeToJsonElement(it) }
+                ?: if (value is Entry && value.deletedAt == null && pending != null)
+                    ledgerJson.parseToJsonElement(pending.body).jsonObject["paymentOccurrence"] else null
+            val body = if (completion == null) encoded else JsonObject(
+                ledgerJson.parseToJsonElement(encoded).jsonObject + ("paymentOccurrence" to completion)).toString()
             val operation = if (imported) importOperation(kind, body) else id()
             dao.put(PendingChange(kind, value.id, budget.id, operation, body,
                 pending?.baseVersion ?: dao.version(kind, value.id) ?: 0,
                 pending?.remoteVersion, pending?.remoteBody, rateOnly && pending?.rateOnly != false,
-                imported || pending?.imported == true, principal = budget.principal))
+                kind != "planning" && (imported || pending?.imported == true), principal = budget.principal))
         }
     }
 }

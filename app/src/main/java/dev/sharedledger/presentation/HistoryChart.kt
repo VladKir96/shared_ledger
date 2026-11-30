@@ -72,7 +72,7 @@ internal fun HistorySeriesPicker(label: String, options: Map<String, String>, se
 }
 
 @Composable
-internal fun HistoryChart(history: FinancialHistory, currency: String, tag: String) {
+internal fun HistoryChart(history: FinancialHistory, currency: String, tag: String, elapsedLabel: ((Int) -> String)? = null) {
     val (buckets, series) = history
     if (buckets.isEmpty() || series.isEmpty()) {
         EmptyMessage(tr("No history in this period"), tr("Choose a different date range or series."), Icons.Outlined.BarChart)
@@ -88,7 +88,7 @@ internal fun HistoryChart(history: FinancialHistory, currency: String, tag: Stri
     val span = high - low
     val ticks = listOf(high, low + span.divide(BigDecimal(2)), low)
     val descriptions = series.map { valueDescription(it.values[selected], currency) }
-    val date = if (bucket.from == bucket.through) bucket.through.shortDate()
+    val date = elapsedLabel?.invoke(selected) ?: if (bucket.from == bucket.through) bucket.through.shortDate()
         else "${bucket.from.shortDate()} – ${bucket.through.shortDate()}"
     val title = if (bucket.opening) "${tr("Opening balance")} · $date" else date
     val previous = tr("Previous point")
@@ -155,7 +155,7 @@ internal fun HistoryChart(history: FinancialHistory, currency: String, tag: Stri
                         }
                     }
                 }
-                val axisLabels = labelIndices.map { axisDate(buckets[it]) }.distinct()
+                val axisLabels = labelIndices.map { elapsedLabel?.invoke(it) ?: axisDate(buckets[it]) }.distinct()
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     axisLabels.forEachIndexed { index, label ->
                         val alignment = when {

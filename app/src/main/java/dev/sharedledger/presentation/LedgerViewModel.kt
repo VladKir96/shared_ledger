@@ -20,6 +20,8 @@ import dev.sharedledger.sync.JoinedBudget
 import dev.sharedledger.sync.SyncEngine
 import dev.sharedledger.sync.RateNetwork
 import dev.sharedledger.push.PushNotifications
+import dev.sharedledger.push.PlanningNotices
+import dev.sharedledger.push.planningNoticeTitle
 import dev.sharedledger.updates.AppUpdates
 
 data class LedgerState(
@@ -28,12 +30,13 @@ data class LedgerState(
     val entries: List<Entry> = emptyList(), val comparison: List<Entry> = emptyList(), val totals: Totals = Totals()
 )
 
-internal data class PushDestination(val budget: String, val user: String, val entry: String?)
+internal data class PushDestination(val budget: String, val user: String, val entry: String?, val planning: Boolean)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class LedgerViewModel @Inject constructor(val repository: LedgerRepository, val auth: CloudAuth, val sync: SyncEngine, val recurring: Recurring, val portability: Portability,
-    val rates: Rates, val rateRefresh: RateRefresh, val rateNetwork: RateNetwork, val push: PushNotifications, val updates: AppUpdates) : ViewModel() {
+    val planning: Planning,
+    val rates: Rates, val rateRefresh: RateRefresh, val rateNetwork: RateNetwork, val push: PushNotifications, val planningNotices: PlanningNotices, val updates: AppUpdates) : ViewModel() {
     private val events = Channel<String>(Channel.BUFFERED)
     val messages = events.receiveAsFlow()
     val busy = MutableStateFlow(false)
@@ -58,7 +61,8 @@ class LedgerViewModel @Inject constructor(val repository: LedgerRepository, val 
 
     val state = combine(options, selection, period, filters, repository.principal) { (budgets, budget, prefs), (ledgerId, ledger), range, filter, principal ->
         val visible = budget?.takeIf { it.principal == null || it.principal == principal }
-        val data = ledger.takeIf { visible != null && ledgerId == visible.id } ?: Ledger()
+        val data = if (visible != null && ledgerId == visible.id)
+            ledger.copy(plans = ledger.plans.filter { it.deletedAt == null && it.visibleIn(visible) }) else Ledger()
         val currency = visible?.currency ?: prefs.defaultCurrency
         val names = data.categories.associate { it.id to it.name }
         val matching = filterEntries(data.entries, range.span, filter, names, currency)
@@ -88,13 +92,14 @@ class LedgerViewModel @Inject constructor(val repository: LedgerRepository, val 
         push.details(event, user) ?: return null
         sync.synchronize()
         val details = push.details(event, user) ?: return null
-        val budget = repository.dao.budget(details.budgetId)?.takeIf { it.type == BudgetType.SHARED && it.principal == user } ?: return null
+        val planning = planningNoticeTitle(details.kind) != null
+        val budget = repository.dao.budget(details.budgetId)?.takeIf { (planning || it.type == BudgetType.SHARED) && it.principal == user } ?: return null
         if (auth.session.value?.userId != user || pushEvent.value != event) return null
         val entry = if (details.entryExists) repository.dao.entry(details.transactionId)
             ?.takeIf { it.budgetId == budget.id && it.deletedAt == null } else null
         clearOverviewFilters()
         repository.preferences { it.copy(activeBudget = budget.id) }
-        return PushDestination(budget.id, user, entry?.id)
+        return PushDestination(budget.id, user, entry?.id, planning)
     }
 
     fun acceptInvitation(input: String, failed: (String) -> Unit, finished: (downloaded: Boolean) -> Unit) {

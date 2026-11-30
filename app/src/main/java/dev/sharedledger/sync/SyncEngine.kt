@@ -26,7 +26,8 @@ private data class ManifestItem(val id: String, val seq: Long, val role: Role)
 private data class RemoteRecord(val kind: String, val version: Long, val body: JsonObject, val operation: String? = null)
 
 @Serializable
-private data class Snapshot(val seq: Long, val records: List<RemoteRecord>, val members: List<Member>)
+private data class Snapshot(val seq: Long, val records: List<RemoteRecord>, val members: List<Member>,
+                            val planning: List<RemoteRecord>? = null)
 
 @Serializable
 data class Invitation(val id: String, val role: Role, val expires: String, val used: Int, val revoked: Boolean)
@@ -189,6 +190,12 @@ class SyncEngine internal constructor(
             val current = dao.pending(sent.kind, sent.recordId)
             if (current?.operationId == sent.operationId) {
                 dao.put(current.copy(failure = failure.name, principal = session.userId))
+                if (error?.constraintName() == "planning_occurrence_closed" && current.baseVersion == 0L) {
+                    dao.entry(current.recordId)?.takeIf { it.deletedAt == null }?.let {
+                        // Keep the attempted draft in the outbox. It is no longer an actual ledger entry.
+                        dao.put(it.copy(deletedAt = System.currentTimeMillis()))
+                    }
+                }
             }
         }
     }
@@ -289,7 +296,18 @@ class SyncEngine internal constructor(
                     return@withTransaction
                 }
                 val role = snapshot.members.find { it.userId == session.userId && it.active }?.role ?: return@withTransaction
-                for (remote in snapshot.records) {
+                val planning = snapshot.planning
+                if (planning != null) {
+                    val ids = planning.mapNotNullTo(hashSetOf()) { it.body.string("id") }
+                    for (record in dao.planning(key.id)) if (record.id !in ids) {
+                        val pending = dao.pending("planning", record.id)
+                        if (pending?.baseVersion != 0L) {
+                            dao.removePlan(record.id)
+                            if (pending != null) dao.put(pending.copy(failure = SyncFailure.PERMISSION.name))
+                        }
+                    }
+                }
+                for (remote in snapshot.records + planning.orEmpty()) {
                     val recordId = remote.body.string("id") ?: error("Missing id")
                     val local = dao.pending(remote.kind, recordId)?.takeIf { it.principal == null || it.principal == session.userId }
                     if (local == null) saveRemote(session, role, remote)
@@ -305,8 +323,10 @@ class SyncEngine internal constructor(
                         saveRemote(session, role, remote)
                         dao.removePending(local.kind, local.recordId)
                     } else if (local.baseVersion != remote.version) {
-                        if (remote.kind == "entry" && local.baseVersion == 0L && remote.body.string("ruleId") != null &&
-                            remote.body.string("deletedAt") == null) {
+                        if (remote.kind == "entry" && local.baseVersion == 0L &&
+                            remote.body.string("ruleId") != null &&
+                            remote.body.string("deletedAt") == null ||
+                            remote.kind == "planning" && local.baseVersion == 0L && remote.body.string("kind") == "occurrence") {
                             saveRemote(session, role, remote)
                             dao.removePending(remote.kind, recordId)
                         } else {
@@ -333,6 +353,7 @@ class SyncEngine internal constructor(
             "category" -> dao.put(ledgerJson.decodeFromJsonElement<Category>(remote.body))
             "entry" -> dao.put(ledgerJson.decodeFromJsonElement<Entry>(remote.body))
             "rule" -> dao.put(ledgerJson.decodeFromJsonElement<Rule>(remote.body))
+            "planning" -> dao.put(ledgerJson.decodeFromJsonElement<PlanningRecord>(remote.body))
             else -> error("Unknown remote kind")
         }
         dao.put(RemoteVersion(remote.kind, recordId, budgetId, remote.version))

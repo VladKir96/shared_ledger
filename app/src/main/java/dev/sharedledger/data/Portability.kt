@@ -13,7 +13,8 @@ data class Archive(val version: Int = 1, val budgets: List<BudgetArchive>, val r
 @Serializable
 data class BudgetArchive(
     val budget: Budget, val accounts: List<Account>, val categories: List<Category>,
-    val entries: List<Entry>, val rules: List<Rule>, val members: List<Member> = emptyList()
+    val entries: List<Entry>, val rules: List<Rule>, val members: List<Member> = emptyList(),
+    val planning: List<PlanningRecord> = emptyList()
 )
 
 data class CsvTable(val headers: List<String>, val rows: List<List<String>>)
@@ -38,9 +39,17 @@ class Portability @Inject constructor(private val repo: LedgerRepository) {
                     dao.rate(entry.currency, target, entry.date)?.let { rates.add(it.copy(requestedDate = entry.date)) }
                 }
             }
-            BudgetArchive(budget.copy(principal = null, owner = null, role = Role.OWNER), dao.accounts(key).filter { it.deletedAt == null },
-                dao.categories(key).filter { it.deletedAt == null }, entries, dao.rules(key).filter { rule -> rule.deletedAt == null || entries.any { it.ruleId == rule.id } },
-                dao.membersOnce(key))
+            val accounts = dao.accounts(key).filter { it.deletedAt == null }
+            val categories = dao.categories(key).filter { it.deletedAt == null }
+            val visible = dao.planning(key).filter { it.deletedAt == null && it.visibleIn(budget) }
+            val planning = visible.mapNotNull { item ->
+                item.remapped(budget, item.id, accounts.associate { it.id to it.id }, categories.associate { it.id to it.id },
+                    visible.associate { it.id to it.id }, entries.associate { it.id to it.id })
+                    ?.copy(creator = item.creator, shared = item.shared)
+            }
+            BudgetArchive(budget.copy(principal = null, owner = null, role = Role.OWNER), accounts,
+                categories, entries, dao.rules(key).filter { rule -> rule.deletedAt == null || entries.any { it.ruleId == rule.id } },
+                dao.membersOnce(key), planning)
         }
         Archive(budgets = budgets, rates = rates.toList())
     }
@@ -53,9 +62,15 @@ class Portability @Inject constructor(private val repo: LedgerRepository) {
         }
         require(archive.version == 1 && archive.budgets.isNotEmpty() && archive.budgets.size <= 500) { "Unsupported or empty archive." }
         require(archive.budgets.map { it.budget.id }.distinct().size == archive.budgets.size) { "The archive repeats a budget ID." }
-        archive.budgets.forEach(::validate)
+        archive.budgets.forEach {
+            validate(it)
+            try { it.validatePlanning() } catch (_: IllegalArgumentException) {
+                throw IllegalArgumentException("The archive contains an invalid planning record.")
+            }
+        }
         listOf(archive.budgets.flatMap { it.accounts.map(Account::id) }, archive.budgets.flatMap { it.categories.map(Category::id) },
-            archive.budgets.flatMap { it.rules.map(Rule::id) }, archive.budgets.flatMap { it.entries.map(Entry::id) }).forEach { ids ->
+            archive.budgets.flatMap { it.rules.map(Rule::id) }, archive.budgets.flatMap { it.entries.map(Entry::id) },
+            archive.budgets.flatMap { it.planning.map(PlanningRecord::id) }).forEach { ids ->
             require(ids.distinct().size == ids.size) { "The archive reuses record identifiers across budgets." }
         }
         archive.rates.forEach { rate ->
@@ -198,6 +213,17 @@ class Portability @Inject constructor(private val repo: LedgerRepository) {
                     inserted++
                 }
             }
+            val planIds = value.planning.associate { it.id to it.id }
+            val entryIds = value.entries.associate { it.id to it.id }
+            value.planning.sortedBy { if (it.kind in setOf(PlanKind.OCCURRENCE, PlanKind.CONTRIBUTION)) 1 else 0 }
+                .forEach { record ->
+                    val current = dao.plan(record.id)
+                    require(current == null || current.budgetId == budget.id && current.kind == record.kind) {
+                        "A planning record identifier belongs to another budget."
+                    }
+                    if (current == null) record.remapped(budget, record.id, accountMap, categoryMap, planIds, entryIds)
+                        ?.let { repo.store(budget, it) }
+                }
         }
         repo.storeArchiveRates(preview.archive.rates)
         dao.put((dao.preferences() ?: Preferences()).copy(activeBudget = activate))
