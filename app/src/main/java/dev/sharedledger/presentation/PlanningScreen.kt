@@ -70,8 +70,7 @@ internal fun PlanProgress(amount: BigDecimal, target: BigDecimal) {
         progress >= BigDecimal(80) -> MaterialTheme.colorScheme.tertiary
         else -> MaterialTheme.colorScheme.primary
     }
-    LinearProgressIndicator(progress = { progress.movePointLeft(2).toFloat().coerceIn(0f, 1f) },
-        modifier = Modifier.fillMaxWidth(), color = color)
+    FinancialProgressBar(progress = { progress.movePointLeft(2).toFloat().coerceIn(0f, 1f) }, color = color)
     Text(progress.setScale(1, RoundingMode.HALF_EVEN).storage() + "%", color = color)
 }
 

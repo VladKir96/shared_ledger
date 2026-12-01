@@ -191,8 +191,7 @@ private fun ComparisonCategoryList(data: ExpenseComparison, categories: List<Cat
         values.forEachIndexed { index, total ->
             Text("${labels[index]} · ${comparisonMoney(total, currency)}", style = MaterialTheme.typography.bodySmall)
             val ratio = percent(total.amount, maximum)?.movePointLeft(2)?.toFloat() ?: 0f
-            LinearProgressIndicator(progress = { ratio.coerceIn(0f, 1f) }, color = Color(colors[index]),
-                modifier = Modifier.fillMaxWidth())
+            FinancialProgressBar(progress = { ratio.coerceIn(0f, 1f) }, color = Color(colors[index]))
         }
         Text(changeLabel(values.first(), values[base], currency), style = MaterialTheme.typography.labelMedium)
     }
