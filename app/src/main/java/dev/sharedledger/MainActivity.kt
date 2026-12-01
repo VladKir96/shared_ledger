@@ -44,9 +44,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleLink(intent: Intent) {
         if (intent.action == PushNotifications.ACTION_PUSH) {
-            val event = intent.data?.lastPathSegment
+            val data = intent.data
+            val event = data?.pathSegments?.firstOrNull()
             intent.data = null
-            if (event != null && isPushEvent(event)) ledgerViewModel.acceptPush(event)
+            if (event != null && isPushEvent(event) && data.scheme == "sharedledger" &&
+                data.host in setOf("activity", "local-payment") &&
+                (data.pathSegments.size == 1 || data.pathSegments.drop(1) == listOf("complete"))) {
+                ledgerViewModel.acceptPush(event, data.pathSegments.size == 2, data.host == "local-payment")
+            }
             return
         }
         if (intent.action != Intent.ACTION_VIEW) return

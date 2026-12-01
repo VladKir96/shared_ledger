@@ -1,16 +1,20 @@
 package dev.sharedledger.presentation
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.sharedledger.data.*
@@ -31,10 +35,11 @@ private enum class AgendaStatus { ALL, UPCOMING, OVERDUE, COMPLETED }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun PaymentsScreen(state: LedgerState, vm: LedgerViewModel, complete: (String, EntryType, LocalDate) -> Unit) {
+internal fun PaymentsScreen(state: LedgerState, vm: LedgerViewModel, focus: Pair<String, LocalDate>? = null,
+                            clearFocus: () -> Unit = {}, complete: (String, EntryType, LocalDate) -> Unit) {
     val budget = state.budget ?: return
     val today = LocalDate.now()
-    var month by remember { mutableStateOf(YearMonth.from(today)) }
+    var month by remember { mutableStateOf(YearMonth.from(focus?.second ?: today)) }
     var selected by remember { mutableStateOf(today) }
     var calendar by remember { mutableStateOf(false) }
     var assignee by remember { mutableStateOf<String?>(null) }
@@ -43,6 +48,8 @@ internal fun PaymentsScreen(state: LedgerState, vm: LedgerViewModel, complete: (
     var editor by remember { mutableStateOf<Triple<String, PlannedPayment?, Boolean>?>(null) }
     var actions by remember { mutableStateOf<AgendaItem?>(null) }
     var link by remember { mutableStateOf<AgendaItem?>(null) }
+    var deleting by remember { mutableStateOf<AgendaItem?>(null) }
+    var editingOccurrence by remember { mutableStateOf<AgendaItem?>(null) }
     val members = state.ledger.members.associate { it.userId to it.name }
     val me = budget.principal
     val allowed = budget.role != Role.VIEWER
@@ -59,10 +66,12 @@ internal fun PaymentsScreen(state: LedgerState, vm: LedgerViewModel, complete: (
             val occurrences = plans.filter { it.kind == PlanKind.OCCURRENCE }.associate { it.id to it.read<PaymentOccurrence>() }
             val scheduled = plans.filter { it.kind == PlanKind.PAYMENT }.flatMap { record ->
                 val item = record.read<PlannedPayment>()
-                val recorded = occurrences.values.filter { it.paymentId == record.id }.map { LocalDate.parse(it.date) }.filter { it in from..through }
-                (item.occurrenceDates(from, through) + recorded).distinct().map { day ->
+                val recorded = occurrences.values.filter { it.paymentId == record.id && !it.hidden &&
+                    (it.status == PaymentStatus.COMPLETED || !item.retired &&
+                        item.deletedFrom?.let { cutoff -> it.date < cutoff } != false) }.map { LocalDate.parse(it.date) }.filter { it in from..through }
+                (item.occurrenceDates(from, through) + recorded).distinct().mapNotNull { day ->
                     val stored = occurrences[occurrenceId(record.id, day)]
-                    AgendaItem(record.id, day, item, paymentStatus(day, today, stored), byId[stored?.entryId])
+                    if (stored?.hidden == true) null else AgendaItem(record.id, day, item, paymentStatus(day, today, stored), byId[stored?.entryId])
                 }
             }
             val legacy = rules.filter { it.deletedAt == null && it.active }.flatMap { rule ->
@@ -81,6 +90,16 @@ internal fun PaymentsScreen(state: LedgerState, vm: LedgerViewModel, complete: (
             (scheduled + legacy).sortedWith(compareBy({ it.day }, { it.payment.name }))
         }
     }
+    LaunchedEffect(focus, agenda) {
+        if (focus != null) {
+            month = YearMonth.from(focus.second)
+            selected = focus.second
+            agenda.find { it.id == focus.first && it.day == focus.second }?.let {
+                actions = it
+                clearFocus()
+            }
+        }
+    }
     val visible = agenda.filter {
         (assignee == null || assignee == "unassigned" && it.payment.assignee == null ||
             assignee == "mine" && me != null && it.payment.assignee == me || it.payment.assignee == assignee) &&
@@ -95,7 +114,8 @@ internal fun PaymentsScreen(state: LedgerState, vm: LedgerViewModel, complete: (
         month = month.plusMonths(delta)
         selected = month.atDay(1)
     }
-    LazyColumn(contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(Modifier.testTag("payment-agenda"), contentPadding = PaddingValues(18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ navigateMonth(-1) }) { Icon(Icons.Outlined.ChevronLeft, tr("Previous period")) }
@@ -171,7 +191,7 @@ internal fun PaymentsScreen(state: LedgerState, vm: LedgerViewModel, complete: (
                         val payer = members[actual.payer] ?: members[actual.creator]
                         Text(listOfNotNull(tr("Recorded"), money(actual.amount.decimal(), actual.currency), payer).joinToString(" · "))
                     }
-                    if (allowed) TextButton({ actions = item }) { Text(tr("Payment details")) }
+                    TextButton({ actions = item }) { Text(tr("Payment details")) }
                 }
             }
         }
@@ -180,9 +200,21 @@ internal fun PaymentsScreen(state: LedgerState, vm: LedgerViewModel, complete: (
         val record = plans.find { it.id == item.id }
         val actionable = item.status in listOf(PaymentStatus.UPCOMING, PaymentStatus.DUE, PaymentStatus.OVERDUE)
         AlertDialog(onDismissRequest = { actions = null }, title = { Text(tr("Payment details")) }, text = {
-            Column {
-                if (record != null) TextButton({ actions = null; editor = Triple(item.id, item.payment, record.shared) }) { Text(tr("Edit")) }
-                if (actionable && item.rule == null) {
+            Column(Modifier.heightIn(max = 430.dp).verticalScroll(rememberScrollState())) {
+                Text(item.payment.name)
+                Text(item.day.shortDate())
+                Text(money(item.payment.amount.decimal(), item.payment.currency))
+                Text(tr(item.status.label()))
+                val config = item.payment.reminders()
+                if (config.enabled && config.mode == ReminderRecipients.SELECTED &&
+                    config.members.any { id -> state.ledger.members.none { it.userId == id && it.active } }) {
+                    Text(tr("Some reminder recipients need reassignment."), color = MaterialTheme.colorScheme.error)
+                }
+                if (allowed && record != null && !item.payment.retired) {
+                    TextButton({ actions = null; editingOccurrence = item; editor = Triple(item.id, item.payment, record.shared) }) { Text(tr("Edit")) }
+                    TextButton({ actions = null; deleting = item }) { Text(tr("Delete payment")) }
+                }
+                if (allowed && actionable && item.rule == null) {
                     TextButton({ actions = null; complete(item.id, item.payment.type, item.day) }) {
                         Text(tr(if (item.payment.type == EntryType.INCOME) "Mark as received" else "Mark as paid"))
                     }
@@ -193,7 +225,7 @@ internal fun PaymentsScreen(state: LedgerState, vm: LedgerViewModel, complete: (
                         }
                     }
                 }
-                if (actionable && item.rule?.nextDate() == item.day && item.day <= today) {
+                if (allowed && actionable && item.rule?.nextDate() == item.day && item.day <= today) {
                     TextButton({ vm.execute(finished = { actions = null }) { vm.recurring.confirm(requireNotNull(item.rule)) } }) {
                         Text(tr("Record occurrence"))
                     }
@@ -210,7 +242,36 @@ internal fun PaymentsScreen(state: LedgerState, vm: LedgerViewModel, complete: (
             vm.execute(finished = { link = null }) { vm.planning.link(budget.id, item.id, item.day, requireNotNull(entry)) }
         }) { PlanSelect("Transaction", entry, choices) { entry = it } }
     }
-    editor?.let { (id, item, shared) -> PaymentEditor(state, vm, id, item, shared) { editor = null } }
+    editor?.let { (key, item, shared) ->
+        val occurrence = editingOccurrence?.takeIf { it.id == key }
+        PaymentEditor(state, vm, key, item, shared, occurrence?.let { { editor = null; deleting = it } }) { editor = null }
+    }
+    deleting?.let { item ->
+        var scope by remember(item.id, item.day) {
+            mutableStateOf(if (item.status == PaymentStatus.COMPLETED) PaymentDeletion.SERIES else PaymentDeletion.OCCURRENCE)
+        }
+        AlertDialog(onDismissRequest = { deleting = null }, title = { Text(tr("Delete payment?")) }, text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(tr("Completed transactions and their payment history are kept."))
+                if (item.payment.frequency != null) PaymentDeletion.entries.filter {
+                    it != PaymentDeletion.OCCURRENCE || item.status != PaymentStatus.COMPLETED
+                }.forEach { option ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(scope == option, { scope = option })
+                        Text(tr(when (option) {
+                            PaymentDeletion.OCCURRENCE -> "Delete this occurrence"
+                            PaymentDeletion.FUTURE -> "Delete this and all future occurrences"
+                            PaymentDeletion.SERIES -> "Delete the entire recurring series"
+                        }))
+                    }
+                }
+            }
+        }, confirmButton = {
+            TextButton({
+                vm.execute(finished = { deleting = null }) { vm.planning.deletePayment(budget.id, item.id, item.day, scope) }
+            }) { Text(tr("Delete")) }
+        }, dismissButton = { TextButton({ deleting = null }) { Text(tr("Cancel")) } })
+    }
 }
 
 @Composable
@@ -252,7 +313,7 @@ private fun PaymentSummary(items: List<AgendaItem>, currency: String, vm: Ledger
 
 @Composable
 private fun PaymentEditor(state: LedgerState, vm: LedgerViewModel, id: String, old: PlannedPayment?, wasShared: Boolean,
-                          dismiss: () -> Unit) {
+                          delete: (() -> Unit)?, dismiss: () -> Unit) {
     val budget = state.budget ?: return
     var name by remember { mutableStateOf(old?.name.orEmpty()) }
     var note by remember { mutableStateOf(old?.note.orEmpty()) }
@@ -267,14 +328,21 @@ private fun PaymentEditor(state: LedgerState, vm: LedgerViewModel, id: String, o
     var interval by remember { mutableStateOf((old?.interval ?: 1).toString()) }
     var shared by remember { mutableStateOf(wasShared) }
     var assignee by remember { mutableStateOf(old?.assignee) }
-    var reminder by remember { mutableStateOf(old?.reminderDays?.toString().orEmpty()) }
+    var reminder by remember { mutableStateOf(old?.reminders() ?: PaymentReminder(zone = java.time.ZoneId.systemDefault().id)) }
+    val active = state.ledger.members.filter { it.active }.associate { it.userId to it.name }
+    val closed = state.plans<PaymentOccurrence>(PlanKind.OCCURRENCE).filter { it.second.paymentId == id }
+        .map { LocalDate.parse(it.second.date) }.toSet()
+    val schedule = PlannedPayment(name, type, category.orEmpty(), currency, amount, start.toString(), account,
+        end?.toString(), frequency, interval.toIntOrNull()?.coerceIn(1, 366) ?: 1, assignee.takeIf { shared },
+        note = note, reminder = reminder, deletedFrom = old?.deletedFrom)
     val categories = state.ledger.categories.filter { it.type == type && !it.archived }.associate { it.id to it.name }
     val accounts = state.ledger.accounts.filter { !it.archived }.associate { it.id to it.name }
     EditDialog("Scheduled payment", dismiss, name.isNotBlank() && category in categories && parseCurrencyInput(amount)?.signum() == 1 &&
         interval.toIntOrNull() in 1..366 && (end?.let { it >= start } ?: true) &&
-        (reminder.isBlank() || reminder.toIntOrNull() in 0..365), {
+        (!reminder.enabled || reminder.offsets.isNotEmpty() &&
+            (!shared || reminder.mode != ReminderRecipients.SELECTED || reminder.members.isNotEmpty())), {
         val item = PlannedPayment(name, type, requireNotNull(category), currency, amount, start.toString(), account, end?.toString(),
-            frequency, interval.toInt(), assignee.takeIf { shared }, reminder.toIntOrNull(), note)
+            frequency, interval.toInt(), assignee.takeIf { shared }, note = note, reminder = reminder)
         vm.execute(finished = dismiss) { vm.planning.savePayment(budget.id, id, item, shared) }
     }) {
         Field(tr("Name"), name, { name = it })
@@ -290,9 +358,16 @@ private fun PaymentEditor(state: LedgerState, vm: LedgerViewModel, id: String, o
             PlanDate("End", end, start) { end = it }
         }
         if (budget.principal != null && budget.type == BudgetType.SHARED) PlanToggle("Share with budget members", shared) { shared = it }
-        if (shared) PlanSelect("Assigned member", assignee, state.ledger.members.filter { it.active }.associate { it.userId to it.name },
+        if (shared) PlanSelect("Assigned member", assignee,
+            active.mapValues { (id, name) -> if (id == budget.principal) "${tr("Me")} · $name" else name },
             true, "Shared responsibility") { assignee = it }
-        Field(tr("Remind days before payment"), reminder, { reminder = it })
+        ReminderEditor(schedule.takeIf { end == null || end!! >= start }, reminder, shared, active, budget.principal, assignee, closed) {
+            reminder = it
+        }
+        if (delete != null) TextButton(delete) {
+            Icon(Icons.Outlined.DeleteOutline, null)
+            Text(tr("Delete payment"))
+        }
         Field(tr("Note (optional)"), note, { note = it }, singleLine = false)
     }
 }

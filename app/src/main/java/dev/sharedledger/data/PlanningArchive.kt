@@ -41,7 +41,11 @@ internal fun PlanningRecord.remapped(
                 originalContributor = it.originalContributor ?: creator.takeIf { budget.id == budgetId }))
         }
         PlanKind.PAYMENT -> read<PlannedPayment>().let {
-            ledgerJson.encodeToString(it.copy(accountId = accounts[it.accountId], categoryId = categories[it.categoryId] ?: it.categoryId, assignee = it.assignee.takeIf { budget.id == budgetId && budget.principal != null }))
+            val sameCloudBudget = budget.id == budgetId && budget.principal != null
+            val reminder = it.reminders()
+            ledgerJson.encodeToString(it.copy(accountId = accounts[it.accountId], categoryId = categories[it.categoryId] ?: it.categoryId,
+                assignee = it.assignee.takeIf { sameCloudBudget }, reminderDays = null,
+                reminder = if (sameCloudBudget) reminder else reminder.copy(mode = ReminderRecipients.CREATOR, members = emptySet(), onlyUser = null)))
         }
         PlanKind.OCCURRENCE -> read<PaymentOccurrence>().let {
             val payment = plans[it.paymentId] ?: return null
@@ -74,7 +78,7 @@ internal fun BudgetArchive.validatePlanning() {
         }
         when (record.kind) {
             PlanKind.TEMPLATE -> record.read<Template>().let {
-                it.name.cleanName()
+                if (it.name.isNotBlank()) it.name.cleanName()
                 it.currency.validCurrency()
                 it.amount?.let { value -> amount(value, it.currency) }
                 require(it.type != EntryType.TRANSFER && it.note.length <= 2000)
@@ -96,6 +100,14 @@ internal fun BudgetArchive.validatePlanning() {
             }
             PlanKind.PAYMENT -> record.read<PlannedPayment>().let {
                 it.name.cleanName(); amount(it.amount, it.currency)
+                it.deletedFrom?.let(LocalDate::parse)
+                val config = it.reminders()
+                require(validReminderOffsets(config.offsets) && (!config.enabled || config.offsets.isNotEmpty() && !config.reviewRequired))
+                require(config.zone in java.time.ZoneId.getAvailableZoneIds() &&
+                    java.time.LocalTime.parse(config.localTime).toString() == config.localTime && config.localTime.length == 5)
+                (config.members + listOfNotNull(config.onlyUser)).forEach { id ->
+                    require(UUID.fromString(id).toString() == id)
+                }
                 require(it.type != EntryType.TRANSFER && it.interval in 1..366 &&
                     (it.end == null || LocalDate.parse(it.end) >= LocalDate.parse(it.start)))
                 LocalDate.parse(it.start)

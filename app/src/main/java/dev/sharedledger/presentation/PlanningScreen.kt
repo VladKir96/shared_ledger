@@ -38,7 +38,7 @@ internal fun PlanningScreen(
         when (screen) {
             "Spending limits" -> LimitsScreen(state, vm, onLimit)
             "Savings goals" -> GoalsScreen(state, vm)
-            "Payment calendar" -> PaymentsScreen(state, vm, onPayment)
+            "Payment calendar" -> PaymentsScreen(state, vm, complete = onPayment)
             else -> Column(Modifier.padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 val budget = state.budget
                 if (budget != null) Select("Budget", budget, state.budgets, { it.name }, Modifier.fillMaxWidth()) { vm.select(it.id) }

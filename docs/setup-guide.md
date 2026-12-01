@@ -502,7 +502,7 @@ Tap the calculator beside an amount field to open it with that field’s value. 
 
 Choose an expense or income category to see up to three note suggestions. SharedLedger groups trimmed notes case-insensitively across the active budget's local history. Frequency comes first, followed by the most recent transaction. Tap a chip to fill the Note field. You can edit the note or switch categories without clearing it. In a shared budget, suggestions can include notes on transactions you already have permission to read.
 
-Create or organize templates in **Settings → Transaction templates**. You can also open a transaction's details and choose **Save as template**. Leave the amount empty when it changes each time. Mark your most-used templates as favorites and drag the reorder handle to arrange them. Choose **Templates** on Home or in the editor to prefill a new transaction dated today. Review the fields and confirm the save. The editor uses the same exchange-rate workflow as a regular entry. Templates start private. You can share one with the budget's members when the budget is connected to Supabase. Viewers can see shared templates in Settings and have read-only access.
+Create or organize templates in **Settings → Transaction templates**. You can also open a transaction's details and choose **Save as template**. Enter a distinct **Template name**, even when several templates use the same category. Saving from a transaction suggests its note or category as the name. You can rename the template without changing its note. Leave the amount empty when it changes each time. Mark your most-used templates as favorites and drag the reorder handle to arrange them. Choose **Templates** on Home or in the editor to prefill a new transaction dated today. Review the fields and confirm the save. The editor uses the same exchange-rate workflow as a regular entry. Templates start private. You can share one with the budget's members when the budget is connected to Supabase. Viewers can see shared templates in Settings and have read-only access.
 
 ### Financial planning
 
@@ -521,19 +521,41 @@ The totals show known expenses and per-day averages. The comparison uses current
 
 ### Enable planning notifications
 
-Under **Settings → Notifications**, grant Android notification permission and enable **Planning notifications** for each budget you want to follow. Select threshold percentages in a limit, enable notifications on a goal, or set the number of days before a payment. Enter zero for the day of the payment. Goal alerts cover contributions from other members, milestones, and the final seven days before the target date.
+Under **Settings → Notifications**, allow Android notifications and choose which alerts to receive for each budget. **Planning notifications** covers spending thresholds and savings goals. **Upcoming payment reminders** controls scheduled payments independently of expense and income activity. For cloud budgets, the global push switch also applies. Android exposes a separate channel for upcoming payments.
 
-For local-only budgets, Android WorkManager checks on qualifying local changes, when you open the app, and on its periodic schedule. Timing depends on Android background execution. Cloud planning alerts use the existing Firebase setup below and arrive on devices running a compatible build. The hosted dispatcher evaluates reminder dates in the database time zone, usually UTC. Recipients are checked again before delivery. When one member is assigned to a shared payment, only that member is eligible. Reminders are suppressed after completion, cancellation, or skipping. Ordinary transaction alerts have their own settings.
+### Configure upcoming payment reminders
 
-For an already configured hosted project, apply the planning migrations before distributing this build.
+1. Open **Planning → Payment calendar**. Add a payment or open **Payment details → Edit**.
+2. Turn on **Enable reminders**. Choose up to 16 offsets. Check any of the presets or choose **Add custom reminder** to enter a unique offset from 1 to 365 days. A preset can be unchecked and a custom offset has its own remove button. **Remove all reminders** disables reminders and empties the list. Turning the switch off preserves the list for later.
+3. Choose **Notification time**. The picker follows Android's 12-hour or 24-hour setting. New payments start at 09:00 in the device's current time zone. The same stored time zone applies on each device. Review the next scheduled reminder before saving.
+4. For a shared payment, choose **Assigned member**, **Only me**, specific active members, or all members under **Notify**. This setting is separate from the member responsible for the payment. If an assigned-member payment is unassigned, eligible members can receive the reminder. Replace former members when the editor shows a reassignment message. A personal payment uses its owner.
+5. Tap **View payment**, or tap the notification itself, to open its occurrence. **Mark as paid** and **Mark as received** open the normal editor with the expected amount, account, category, currency, and note. Confirm the transaction to record it. Completion, skipping, cancellation, and deletion stop later reminders for that occurrence.
+6. Choose **Delete payment** in the details or editor and confirm the scope. A recurring payment can be deleted for one occurrence, from the selected date onward, or for the whole series. Completed payment history and financial transactions are retained.
+
+On a device with a local-only budget, WorkManager checks the next reminder and reconciles after reboot, package replacement, and time changes. Android background restrictions can delay local delivery. For shared or synced personal budgets, Supabase schedules reminders from the payment's local calendar dates and the existing Cron job feeds the notification outbox once a minute. Both schedulers allow a two-hour window to recover from delays. Delivery time also depends on Android, connectivity, and FCM. In a clock gap, the scheduled time moves forward by the gap. During a repeated hour, it uses the later instant. Existing valid single offsets use 09:00 UTC until edited. Ambiguous legacy values are disabled and marked for review.
+
+### Deploy payment reminders to Supabase
+
+From the repository root, use the linked project with the current Supabase CLI. Review the dry-run output and apply pending versions in order.
 
 ```sh
-supabase migration list --linked
-supabase db push --linked --dry-run
-supabase db push --linked
+supabase migration list --remote
+supabase db push --remote --dry-run --skip-vault
+supabase db push --remote --skip-vault
 ```
 
-The migrations are `202611300001_financial_planning.sql` and `202611300002_planning_notifications.sql`. An existing `dispatch-push` deployment and Cron schedule pick up the new events. A project without push delivery follows the [Firebase setup](#firebase-push-notification-setup) once. No additional Firebase secret is required for planning.
+The reminder migration is `202612010001_payment_reminders.sql`. It follows `202611300001_financial_planning.sql` and `202611300002_planning_notifications.sql`. The existing `dispatch-push` deployment keeps sending data-only FCM messages. Android uses the event ID to fetch authorized details and render action buttons. Verify that the `sharedledger-push` Cron job is active with the following read-only query.
+
+```sh
+supabase db query --remote --read-only "select jobname, schedule, active from cron.job where jobname = 'sharedledger-push'"
+```
+
+If the worker or Cron are absent, configure the existing Firebase service account and Vault entries using the [Firebase setup](#firebase-push-notification-setup), then run these commands.
+
+```sh
+supabase functions deploy dispatch-push --use-api --no-verify-jwt
+supabase db query --remote --file supabase/scripts/schedule-push.sql
+```
 
 ### Recording bank conversions
 

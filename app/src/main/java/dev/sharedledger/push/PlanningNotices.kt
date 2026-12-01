@@ -15,8 +15,6 @@ import dev.sharedledger.MainActivity
 import dev.sharedledger.R
 import dev.sharedledger.data.*
 import dev.sharedledger.domain.decimal
-import dev.sharedledger.domain.occurrenceId
-import dev.sharedledger.domain.occurrenceDates
 import dev.sharedledger.domain.percent
 import dev.sharedledger.domain.usage
 import kotlinx.coroutines.sync.Mutex
@@ -103,14 +101,7 @@ class PlanningNotices @Inject constructor(@ApplicationContext private val contex
                         emit("${record.id}:due:$date", "goal_due", budget.name)
                     }
                 }
-                PlanKind.PAYMENT -> {
-                    val payment = record.read<PlannedPayment>()
-                    val day = today.plusDays((payment.reminderDays ?: continue).toLong())
-                    if (payment.occurrenceDates(day, day).isNotEmpty() &&
-                        repo.dao.plan(occurrenceId(record.id, day))?.takeIf { it.deletedAt == null } == null) {
-                        emit("${record.id}:reminder:$day", "payment_reminder", budget.name)
-                    }
-                }
+
             }
         }
     }

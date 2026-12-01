@@ -6,7 +6,15 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import dev.sharedledger.domain.EntryType
 import dev.sharedledger.domain.Frequency
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 
 @Serializable
 @Entity(
@@ -38,7 +46,7 @@ object PlanKind {
 
 @Serializable
 data class Template(
-    val name: String, val type: EntryType, val categoryId: String, val accountId: String,
+    val name: String = "", val type: EntryType, val categoryId: String, val accountId: String,
     val currency: String, val amount: String? = null, val note: String = "",
     val favorite: Boolean = true, val order: Int = 0, val icon: String? = null
 )
@@ -71,11 +79,39 @@ data class GoalContribution(
 )
 
 @Serializable
+enum class ReminderRecipients { ASSIGNED, CREATOR, SELECTED, ALL }
+
+@Serializable
+data class PaymentReminder(
+    val enabled: Boolean = false,
+    val offsets: List<Int> = listOf(0),
+    val localTime: String = "09:00",
+    val zone: String = "UTC",
+    val mode: ReminderRecipients = ReminderRecipients.ASSIGNED,
+    val members: Set<String> = emptySet(),
+    val reviewRequired: Boolean = false,
+    val onlyUser: String? = null
+)
+
+object LegacyReminderOffset : KSerializer<Int> {
+    override val descriptor = PrimitiveSerialDescriptor("LegacyReminderOffset", PrimitiveKind.INT)
+    override fun deserialize(decoder: Decoder): Int = when (decoder) {
+        is JsonDecoder -> (decoder.decodeJsonElement() as? JsonPrimitive)?.intOrNull ?: -1
+        else -> decoder.decodeInt()
+    }
+    override fun serialize(encoder: Encoder, value: Int) = encoder.encodeInt(value)
+}
+
+@Serializable
 data class PlannedPayment(
     val name: String, val type: EntryType, val categoryId: String, val currency: String, val amount: String,
     val start: String, val accountId: String? = null, val end: String? = null,
     val frequency: Frequency? = null, val interval: Int = 1, val assignee: String? = null,
-    val reminderDays: Int? = null, val note: String = ""
+    val reminderDays: @Serializable(with = LegacyReminderOffset::class) Int? = null,
+    val note: String = "",
+    val reminder: PaymentReminder? = null,
+    val deletedFrom: String? = null,
+    val retired: Boolean = false
 )
 
 @Serializable
@@ -83,7 +119,8 @@ enum class PaymentStatus { UPCOMING, DUE, OVERDUE, COMPLETED, SKIPPED, CANCELLED
 
 @Serializable
 data class PaymentOccurrence(
-    val paymentId: String, val date: String, val status: PaymentStatus, val entryId: String? = null
+    val paymentId: String, val date: String, val status: PaymentStatus, val entryId: String? = null,
+    val hidden: Boolean = false
 )
 
 internal inline fun <reified T> PlanningRecord.read(): T = ledgerJson.decodeFromString<T>(payload)

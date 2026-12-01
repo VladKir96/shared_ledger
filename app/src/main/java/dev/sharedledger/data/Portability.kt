@@ -78,7 +78,17 @@ class Portability @Inject constructor(private val repo: LedgerRepository) {
             require(rate.value.toBigDecimalOrNull()?.signum() == 1)
             require(LocalDate.parse(rate.date) <= LocalDate.parse(rate.requestedDate) && rate.source.length in 1..120)
         }
-        return ImportPreview(archive)
+        val named = archive.budgets.map { records ->
+            val categories = records.categories.associate { it.id to it.name }
+            records.copy(planning = records.planning.map { record ->
+                if (record.kind != PlanKind.TEMPLATE) record else {
+                    val template = record.read<Template>()
+                    if (template.name.isNotBlank()) record else record.copy(payload = ledgerJson.encodeToString(
+                        template.copy(name = suggestedTemplateName(template.note, categories[template.categoryId], ""))))
+                }
+            })
+        }
+        return ImportPreview(archive.copy(budgets = named))
     }
 
     private fun validate(value: BudgetArchive) {

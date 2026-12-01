@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -50,6 +51,7 @@ fun LedgerApp(vm: LedgerViewModel, link: android.net.Uri? = null, clearLink: () 
     var templateEntry by rememberSaveable { mutableStateOf<String?>(null) }
     var openUpdates by rememberSaveable { mutableStateOf(false) }
     var historyVisit by rememberSaveable { mutableIntStateOf(0) }
+    var paymentDestination by remember { mutableStateOf<PushDestination?>(null) }
     fun edit(type: EntryType, id: String = "new", duplicate: Boolean = false, feeAccount: String? = null,
              template: String? = null, payment: String? = null, due: LocalDate? = null) {
         val arguments = listOfNotNull(feeAccount?.let { "feeAccount=$it" }, template?.let { "template=$it" },
@@ -68,6 +70,16 @@ fun LedgerApp(vm: LedgerViewModel, link: android.net.Uri? = null, clearLink: () 
     LaunchedEffect(vm) { vm.messages.collect { snackbar.showSnackbar(it, duration = SnackbarDuration.Short) } }
     val pushUnavailable = stringResource(R.string.push_unavailable)
     val pushEntryUnavailable = stringResource(R.string.push_entry_unavailable)
+    val paymentUnavailable = stringResource(R.string.payment_notice_unavailable)
+    LaunchedEffect(state.budget?.id, paymentDestination, route) {
+        val target = paymentDestination ?: return@LaunchedEffect
+        val address = target.payment ?: return@LaunchedEffect
+        if (state.budget?.id != target.budget || route == null) return@LaunchedEffect
+        paymentDestination = null
+        val type = target.completeType
+        if (type != null) edit(type, payment = address.payment, due = address.due)
+        else nav.navigate("payment-notice/${address.budget}/${address.payment}/${address.due}")
+    }
     LaunchedEffect(pendingPush, authCallback) {
         val event = pendingPush ?: return@LaunchedEffect
         if (authCallback != null) return@LaunchedEffect
@@ -75,14 +87,18 @@ fun LedgerApp(vm: LedgerViewModel, link: android.net.Uri? = null, clearLink: () 
             throw cancelled
         } catch (_: Exception) { null }
         vm.clearPush(event)
-        if (destination != null && destination.user == vm.auth.session.value?.userId) {
+        if (destination != null && (event.local || destination.user == vm.auth.session.value?.userId)) {
             entryDetails = destination.entry
-            go(if (destination.planning) "planning" else "history")
+            paymentDestination = destination.takeIf { it.payment != null }
+            if (destination.payment == null) {
+                val tab = if (destination.planning) "planning" else "history"
+                if (nav.currentDestination?.route != tab) go(tab)
+            }
             if (!destination.planning && destination.entry == null) vm.notice(pushEntryUnavailable)
         } else {
             entryDetails = null
-            if (vm.auth.session.value == null) openCloud()
-            vm.notice(pushUnavailable)
+            if (!event.local && vm.auth.session.value == null) openCloud()
+            vm.notice(if (event.local || event.complete) paymentUnavailable else pushUnavailable)
         }
     }
     LedgerTheme(state.preferences.theme, state.preferences.dynamicColor) {
@@ -135,6 +151,27 @@ fun LedgerApp(vm: LedgerViewModel, link: android.net.Uri? = null, clearLink: () 
                             vm.period.value = Period(PeriodMode.CUSTOM, custom = range)
                             go("history")
                         })
+                }
+                composable("payment-notice/{budget}/{payment}/{due}") { back ->
+                    val budget = back.arguments?.getString("budget")
+                    val payment = back.arguments?.getString("payment")
+                    val due = back.arguments?.getString("due")?.let(LocalDate::parse)
+                    val lifecycle by back.lifecycle.currentStateFlow.collectAsState()
+                    var showDetails by rememberSaveable { mutableStateOf(true) }
+                    Column(Modifier.fillMaxSize()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton({ nav.popBackStack() }) {
+                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("Back"))
+                            }
+                            Text(tr("Payment calendar"), style = MaterialTheme.typography.headlineSmall)
+                        }
+                        if (state.budget?.id == budget && payment != null && due != null) {
+                            PaymentsScreen(state, vm,
+                                focus = (payment to due).takeIf { showDetails && lifecycle == Lifecycle.State.RESUMED },
+                                clearFocus = { showDetails = false }
+                            ) { id, type, day -> edit(type, payment = id, due = day) }
+                        } else Text(paymentUnavailable, Modifier.padding(18.dp))
+                    }
                 }
                 composable("history") { HistoryScreen(state, vm, historyVisit) { entryDetails = it.id } }
                 composable("analytics") {
@@ -195,7 +232,7 @@ fun LedgerApp(vm: LedgerViewModel, link: android.net.Uri? = null, clearLink: () 
         if (source != null) {
             val templateId = remember(source.id) { id() }
             TemplateEditor(state, vm, templateId, Template(
-                state.ledger.categories.find { it.id == source.categoryId }?.name.orEmpty(), source.type,
+                suggestedTemplateName(source.note, state.ledger.categories.find { it.id == source.categoryId }?.name, tr("Transaction template")), source.type,
                 source.categoryId.orEmpty(), source.accountId, source.currency, source.amount, source.note
             )) { templateEntry = null }
         }

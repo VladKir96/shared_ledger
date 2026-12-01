@@ -145,51 +145,55 @@ internal fun NotificationSettings(state: LedgerState, vm: LedgerViewModel) {
 
 @Composable
 private fun BudgetPlanningNotifications(budget: dev.sharedledger.data.Budget, vm: LedgerViewModel, permitted: Boolean, refresh: Int) {
+    Panel {
+        Text(budget.name, style = MaterialTheme.typography.titleMedium)
+        BudgetNoticeSwitch(budget, refresh, R.string.plan_notifications, vm.push.configured,
+            { vm.planningNotices.enabled(budget.id) },
+            { vm.planningNotices.setEnabled(budget.id, it) }
+        ) { vm.push.planningSettings(budget.id, it) }
+        BudgetNoticeSwitch(budget, refresh, R.string.payment_reminders_channel, vm.push.configured,
+            { vm.paymentNotifications.enabled(budget.id) },
+            { vm.paymentNotifications.setEnabled(budget.id, it) }
+        ) { vm.push.paymentSettings(budget.id, it) }
+        if (!permitted) Text(stringResource(R.string.push_permission_off))
+    }
+}
+
+@Composable
+private fun BudgetNoticeSwitch(
+    budget: dev.sharedledger.data.Budget, refresh: Int, label: Int, configured: Boolean,
+    readLocal: () -> Boolean, writeLocal: (Boolean) -> Unit, remote: suspend (Boolean?) -> Boolean
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var local by remember(budget.id) { mutableStateOf(vm.planningNotices.enabled(budget.id)) }
-    var remote by remember(budget.id, budget.principal) { mutableStateOf<Boolean?>(null) }
-    var busy by remember(budget.id) { mutableStateOf(false) }
-    var error by remember(budget.id) { mutableStateOf(false) }
     val cloud = budget.principal != null
-    LaunchedEffect(budget.id, budget.principal, refresh) {
-        if (!cloud || !vm.push.configured) return@LaunchedEffect
+    var enabled by remember(budget.id, budget.principal, label) { mutableStateOf(if (cloud) null else readLocal()) }
+    var busy by remember(budget.id, label) { mutableStateOf(false) }
+    var error by remember(budget.id, label) { mutableStateOf(false) }
+    suspend fun load(value: Boolean?) {
+        busy = true
         try {
-            remote = vm.push.planningSettings(budget.id)
+            enabled = remote(value)
             error = false
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             error = true
+        } finally {
+            busy = false
         }
     }
-    Panel {
-        Text(budget.name, style = MaterialTheme.typography.titleMedium)
-        SettingSwitch(R.string.plan_notifications, if (cloud) remote == true else local,
-            !busy && (!cloud || remote != null)) { enabled ->
-            if (!cloud) {
-                vm.planningNotices.setEnabled(budget.id, enabled)
-                local = enabled
-                dev.sharedledger.sync.Background.enqueueRecurring(context)
-            } else {
-                busy = true
-                scope.launch {
-                    try {
-                        remote = vm.push.planningSettings(budget.id, enabled)
-                        error = false
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        error = true
-                    } finally {
-                        busy = false
-                    }
-                }
-            }
-        }
-        if (error) Text(stringResource(R.string.push_settings_failed), color = MaterialTheme.colorScheme.error)
-        if (!permitted) Text(stringResource(R.string.push_permission_off))
+    LaunchedEffect(budget.id, budget.principal, refresh) {
+        if (cloud && configured) load(null)
     }
+    SettingSwitch(label, enabled == true, !busy && enabled != null) { value ->
+        if (cloud) scope.launch { load(value) } else {
+            writeLocal(value)
+            enabled = value
+            dev.sharedledger.sync.Background.enqueueRecurring(context)
+        }
+    }
+    if (error) Text(stringResource(R.string.push_settings_failed), color = MaterialTheme.colorScheme.error)
 }
 
 @Composable

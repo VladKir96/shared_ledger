@@ -190,7 +190,9 @@ class SyncEngine internal constructor(
             val current = dao.pending(sent.kind, sent.recordId)
             if (current?.operationId == sent.operationId) {
                 dao.put(current.copy(failure = failure.name, principal = session.userId))
-                if (error?.constraintName() == "planning_occurrence_closed" && current.baseVersion == 0L) {
+                val stalePayment = current.kind == "entry" && current.payload()?.containsKey("paymentOccurrence") == true &&
+                    error?.code == "22023" && error.message == "Invalid payment completion"
+                if ((error?.constraintName() == "planning_occurrence_closed" || stalePayment) && current.baseVersion == 0L) {
                     dao.entry(current.recordId)?.takeIf { it.deletedAt == null }?.let {
                         // Keep the attempted draft in the outbox. It is no longer an actual ledger entry.
                         dao.put(it.copy(deletedAt = System.currentTimeMillis()))

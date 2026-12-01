@@ -6,7 +6,11 @@ import kotlinx.serialization.encodeToString
 import java.math.BigDecimal
 import java.math.MathContext
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
 import javax.inject.Inject
+
+enum class PaymentDeletion { OCCURRENCE, FUTURE, SERIES }
 
 class Planning @Inject constructor(private val repo: LedgerRepository, private val rates: Rates) {
     private val dao get() = repo.dao
@@ -121,21 +125,67 @@ class Planning @Inject constructor(private val repo: LedgerRepository, private v
             "Choose an active budget member."
         }
         val old = dao.plan(id)?.let { active(budget, id, PlanKind.PAYMENT) }
+        val prior = old?.read<PlannedPayment>()
+        require(prior?.retired != true) { "This payment is no longer available." }
         if (old != null && records(budget, PlanKind.OCCURRENCE).any { it.read<PaymentOccurrence>().paymentId == id }) {
-            val prior = old.read<PlannedPayment>()
-            require(old.shared == shared && item.start == prior.start && item.frequency == prior.frequency &&
+            require(old.shared == shared && item.start == prior?.start && item.frequency == prior.frequency &&
                 item.interval == prior.interval && item.type == prior.type) { "Create a new payment to change an executed schedule." }
         }
+        val config = item.reminders()
+        require(validReminderOffsets(config.offsets) && (!config.enabled || !config.reviewRequired && config.offsets.isNotEmpty())) {
+            "Add at least one valid reminder."
+        }
+        require(runCatching { LocalTime.parse(config.localTime).toString() == config.localTime &&
+            config.localTime.length == 5 && config.zone in ZoneId.getAvailableZoneIds() }.getOrDefault(false)) {
+            "Choose a valid notification time and time zone."
+        }
+        val previous = prior?.reminders()
+        val mode = if (shared && budget.type == BudgetType.SHARED) config.mode else ReminderRecipients.CREATOR
+        val eligible = if (mode != ReminderRecipients.SELECTED) emptySet() else config.members
+        require(eligible.size <= 100 && (!config.enabled || mode != ReminderRecipients.SELECTED || eligible.isNotEmpty()) &&
+            eligible.all { member -> dao.member(budgetId, member)?.active == true || member in previous?.members.orEmpty() }) {
+            "Choose active members to receive this reminder."
+        }
+        val onlyUser = if (mode != ReminderRecipients.CREATOR || budget.principal == null) null
+            else config.onlyUser?.takeIf { it == previous?.onlyUser } ?: budget.principal
         val currency = item.currency.validCurrency()
         write(budget, id, PlanKind.PAYMENT, item.copy(name = item.name.cleanName(), note = item.note.checkedNote(),
-            amount = positive(item.amount, currency).storage()), shared)
+            amount = positive(item.amount, currency).storage(), reminderDays = null,
+            reminder = config.copy(offsets = config.offsets.sorted(), mode = mode, members = eligible, onlyUser = onlyUser),
+            deletedFrom = prior?.deletedFrom, retired = false), shared)
+    }
+
+    suspend fun deletePayment(budgetId: String, id: String, day: LocalDate?, scope: PaymentDeletion) = repo.db.withTransaction {
+        val budget = repo.writable(budgetId)
+        val record = active(budget, id, PlanKind.PAYMENT)
+        val item = record.read<PlannedPayment>()
+        if (item.retired) return@withTransaction
+        when {
+            scope == PaymentDeletion.SERIES || item.frequency == null -> {
+                write(budget, id, PlanKind.PAYMENT, item.copy(retired = true), record.shared)
+            }
+            scope == PaymentDeletion.FUTURE -> {
+                val from = minOf(requireNotNull(day), item.deletedFrom?.let(LocalDate::parse) ?: LocalDate.MAX)
+                write(budget, id, PlanKind.PAYMENT, item.copy(deletedFrom = from.toString()), record.shared)
+            }
+            else -> {
+                val date = requireNotNull(day)
+                val key = occurrenceId(id, date)
+                val previous = dao.plan(key)?.read<PaymentOccurrence>()
+                if (previous?.status == PaymentStatus.COMPLETED || previous?.hidden == true) return@withTransaction
+                payment(budget, id, date)
+                write(budget, key, PlanKind.OCCURRENCE, PaymentOccurrence(id, date.toString(), PaymentStatus.CANCELLED,
+                    hidden = true), record.shared)
+            }
+        }
     }
 
     suspend fun skip(budgetId: String, id: String, day: LocalDate, status: PaymentStatus) = repo.db.withTransaction {
         require(status == PaymentStatus.SKIPPED || status == PaymentStatus.CANCELLED)
         val budget = repo.writable(budgetId)
         val plan = payment(budget, id, day)
-        require(dao.plan(occurrenceId(id, day))?.read<PaymentOccurrence>()?.status != PaymentStatus.COMPLETED) {
+        val previous = dao.plan(occurrenceId(id, day))?.read<PaymentOccurrence>()
+        require(previous?.status != PaymentStatus.COMPLETED && previous?.hidden != true) {
             "This payment has already been recorded."
         }
         write(budget, occurrenceId(id, day), PlanKind.OCCURRENCE, PaymentOccurrence(id, day.toString(), status), plan.shared)

@@ -87,6 +87,7 @@ begin
   perform set_config('request.jwt.claim.sub',editor::text,true);
   if public.ledger_planning_push_settings(b) then raise exception 'Planning alerts were enabled by default'; end if;
   perform public.ledger_planning_push_settings(b,true);
+  perform public.ledger_payment_push_settings(b,true);
   perform public.ledger_push_settings(b,'expense',false);
   perform public.ledger_planning_push_bind(editor_device,repeat('planningeditor',4));
   perform public.ledger_push_bind(legacy_device,repeat('planninglegacy',4));
@@ -98,6 +99,8 @@ begin
     'currency','RSD','accountCurrency','RSD','budgetCurrency','RSD','date',current_date,'note','',
     'budgetAmount','1100','budgetRate','1','budgetRateDate',current_date,'budgetRateSource','Same currency');
   perform public.ledger_apply('entry',b,existing_entry,0,gen_random_uuid(),entry_payload);
+  update public.planning_records set reminder_ready_at='2000-01-01'::timestamptz where id=schedule;
+  perform ledger_private.scan_payment_reminders((current_date+time '09:00') at time zone 'UTC');
   perform public.ledger_push_claim();
   if (select count(*) from ledger_private.push_events where plan_id=limit_id and kind='limit_threshold')<>1
     or (select count(*) from ledger_private.planning_notice_keys where plan_id=limit_id)<>3 then
@@ -143,6 +146,13 @@ begin
   result := public.ledger_apply('planning',b,occurrence,0,gen_random_uuid(),
     jsonb_build_object('kind','occurrence','shared',true,'payload',completion::text));
   if result->>'status' is distinct from 'ok' then raise exception 'Occurrence acknowledgment conflicted'; end if;
+
+  perform public.ledger_apply('planning',b,recurring,1,gen_random_uuid(),
+    jsonb_build_object('kind','payment','shared',true,'payload',
+      ((select payload from public.planning_records where id=recurring)||'{"retired":true}')::text));
+  result := public.ledger_apply('entry',b,entry_id,0,op,entry_payload);
+  if result->>'version' is distinct from '1' or result->>'status' is distinct from 'ok'
+    then raise exception 'Retiring a series lost a committed completion retry'; end if;
 
   perform public.ledger_push_claim();
   if (select count(*) from ledger_private.push_events where plan_id=limit_id and kind='limit_threshold')<>1 then

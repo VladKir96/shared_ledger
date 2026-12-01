@@ -1,6 +1,8 @@
 package dev.sharedledger.presentation
 
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role as SemanticsRole
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -33,7 +35,11 @@ internal fun TemplateShortcut(state: LedgerState, type: EntryType, onUse: (Strin
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
             itemsIndexed(items, key = { _, (record) -> record.id }) { _, (record, template) ->
                 TextButton({ open = false; onUse(record.id, template) }, Modifier.fillMaxWidth()) {
-                    Text(if (template.favorite) "★ ${template.name}" else template.name,
+                    val name = template.name.ifBlank {
+                        suggestedTemplateName(template.note, state.ledger.categories.find { it.id == template.categoryId }?.name,
+                            tr("Transaction template"))
+                    }
+                    Text(if (template.favorite) "★ $name" else name,
                         Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(tr(template.type.label()))
                 }
@@ -65,8 +71,10 @@ internal fun TemplatesScreen(state: LedgerState, vm: LedgerViewModel) {
                     val category = state.ledger.categories.find { it.id == template.categoryId }
                     CategoryMark(template.icon ?: category?.icon ?: "more", category?.color ?: budget.color)
                     Spacer(Modifier.width(8.dp))
+                    val displayName = template.name.ifBlank { suggestedTemplateName(template.note, category?.name, tr("Transaction template")) }
                     Column(Modifier.weight(1f)) {
-                        Text(template.name, style = MaterialTheme.typography.titleMedium)
+                        Text(displayName,
+                            style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(listOfNotNull(tr(template.type.label()), template.amount?.let { money(it.decimal(), template.currency) },
                             tr(if (record.shared) "Shared" else "Personal")).joinToString(" · "))
                     }
@@ -91,7 +99,7 @@ internal fun TemplatesScreen(state: LedgerState, vm: LedgerViewModel) {
                                 })
                                 DropdownMenuItem({ Text(tr(if (template.favorite) "Remove favorite" else "Mark as favorite")) }, {
                                     menu = false
-                                    vm.execute { vm.planning.saveTemplate(budget.id, record.id, template.copy(favorite = !template.favorite), record.shared) }
+                                    vm.execute { vm.planning.saveTemplate(budget.id, record.id, template.copy(name = displayName, favorite = !template.favorite), record.shared) }
                                 })
                                 if (index > 0) DropdownMenuItem({ Text(tr("Move up")) }, { menu = false; move(index - 1) })
                                 if (index < templates.lastIndex) DropdownMenuItem({ Text(tr("Move down")) }, { menu = false; move(index + 1) })
@@ -120,7 +128,12 @@ internal fun TemplateEditor(
 ) {
     val budget = state.budget ?: return
     var type by remember { mutableStateOf(existing?.type ?: EntryType.EXPENSE) }
-    var name by remember { mutableStateOf(existing?.name.orEmpty()) }
+    val fallback = tr("Transaction template")
+    var name by remember {
+        mutableStateOf(existing?.let {
+            it.name.ifBlank { suggestedTemplateName(it.note, state.ledger.categories.find { c -> c.id == it.categoryId }?.name, fallback) }
+        }.orEmpty())
+    }
     var account by remember { mutableStateOf(existing?.accountId.orEmpty()) }
     var category by remember { mutableStateOf(existing?.categoryId.orEmpty()) }
     var currency by remember { mutableStateOf(existing?.currency ?: budget.currency) }
@@ -132,13 +145,13 @@ internal fun TemplateEditor(
     val accounts = state.ledger.accounts.filter { !it.archived }.associate { it.id to it.name }
     val categories = state.ledger.categories.filter { !it.archived && it.type == type }.associate { it.id to it.name }
     val writable = budget.role != Role.VIEWER
-    EditDialog("Transaction template", dismiss, writable && name.isNotBlank() && account in accounts && category in categories &&
+    EditDialog("Transaction template", dismiss, writable && name.trim().length in 1..80 && account in accounts && category in categories &&
         (amount.isBlank() || parseCurrencyInput(amount)?.signum() == 1), {
         val item = Template(name, type, category, account, currency, amount.takeIf { it.isNotBlank() }, note,
             favorite, existing?.order ?: order, icon)
         vm.execute(finished = dismiss) { vm.planning.saveTemplate(budget.id, id, item, shared) }
     }) {
-        Field(tr("Name"), name, { name = it })
+        Field(tr("Template name"), name, { name = it })
         Select("Type", type, listOf(EntryType.EXPENSE, EntryType.INCOME), { it.label() }, Modifier.fillMaxWidth()) {
             type = it
             category = ""
@@ -163,8 +176,10 @@ internal fun PlanSelect(label: String, selected: String?, options: Map<String, S
 
 @Composable
 internal fun PlanToggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked, onChange)
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .toggleable(checked, role = SemanticsRole.Checkbox, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked, null, Modifier.padding(horizontal = 12.dp))
         Text(tr(label))
     }
 }

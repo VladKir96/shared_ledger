@@ -48,11 +48,16 @@ internal fun SpendingLimit.usage(entries: List<Entry>, today: LocalDate): LimitU
 internal fun percent(amount: BigDecimal, base: BigDecimal): BigDecimal? =
     base.takeIf { it.signum() > 0 }?.let { amount.divide(it, MathContext.DECIMAL64).movePointRight(2) }
 
-internal fun PlannedPayment.occurrenceDates(from: LocalDate, through: LocalDate): List<LocalDate> {
+internal fun PlannedPayment.occurrenceDates(from: LocalDate, through: LocalDate): List<LocalDate> =
+    occurrenceSequence(from, through).toList()
+
+internal fun PlannedPayment.occurrenceSequence(from: LocalDate, through: LocalDate = LocalDate.MAX): Sequence<LocalDate> {
+    if (retired || deletedFrom?.let { from >= LocalDate.parse(it) } == true) return emptySequence()
     val first = LocalDate.parse(start)
-    val last = minOf(through, end?.let(LocalDate::parse) ?: through)
-    if (from > last || first > last) return emptyList()
-    val frequency = frequency ?: return listOf(first).filter { it in from..last }
+    val last = minOf(through, end?.let(LocalDate::parse) ?: through,
+        deletedFrom?.let { LocalDate.parse(it).minusDays(1) } ?: through)
+    if (from > last || first > last) return emptySequence()
+    val frequency = frequency ?: return sequenceOf(first).filter { it in from..last }
     fun date(index: Long) = occurrence(first, frequency, interval.toLong(), index)
     var low = 0L
     var high = maxOf(0L, ChronoUnit.DAYS.between(first, from))
@@ -60,7 +65,7 @@ internal fun PlannedPayment.occurrenceDates(from: LocalDate, through: LocalDate)
         val middle = (low + high) / 2
         if (date(middle) < from) low = middle + 1 else high = middle
     }
-    return generateSequence(low) { it + 1 }.map(::date).takeWhile { it <= last }.toList()
+    return generateSequence(low) { it + 1 }.map(::date).takeWhile { it <= last }
 }
 
 internal fun paymentStatus(day: LocalDate, today: LocalDate, stored: PaymentOccurrence?): PaymentStatus = stored?.status ?: when {

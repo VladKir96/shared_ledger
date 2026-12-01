@@ -9,6 +9,8 @@ import dev.sharedledger.domain.*
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
@@ -127,4 +129,49 @@ class PlanningDataTest {
         assertEquals(PaymentStatus.SKIPPED, repo.dao.plan(occurrenceId(key, skip))?.read<PaymentOccurrence>()?.status)
         assertTrue(runCatching { planning.complete(budget.id, key, skip, draft, offline = true) }.isFailure)
     }
+    @Test fun deletesPaymentScopesWithoutDeletingCompletedHistory() = runBlocking {
+        val planId = id()
+        val once = id()
+        val payment = PlannedPayment("Utilities", EntryType.EXPENSE, category.id, budget.currency, "1500",
+            today.toString(), account.id, frequency = Frequency.MONTHLY,
+            reminder = PaymentReminder(enabled = true, offsets = listOf(0, 1, 3)))
+        planning.savePayment(budget.id, planId, payment, shared = false)
+        planning.savePayment(budget.id, once, payment.copy(frequency = null), shared = false)
+        planning.deletePayment(budget.id, once, today, PaymentDeletion.SERIES)
+        assertTrue(repo.dao.plan(once)!!.read<PlannedPayment>().retired)
+        val draft = EntryDraft(EntryType.EXPENSE, BigDecimal(1500), today, account.id, category.id, budget.currency)
+        planning.complete(budget.id, planId, today, draft, offline = true)
+        val stored = repo.dao.entries(budget.id).single()
+        val june = today.plusMonths(1)
+        planning.deletePayment(budget.id, planId, june, PaymentDeletion.OCCURRENCE)
+        assertTrue(repo.dao.plan(occurrenceId(planId, june))!!.read<PaymentOccurrence>().hidden)
+        assertTrue(runCatching { planning.complete(budget.id, planId, june, draft, offline = true) }.isFailure)
+        assertTrue(repo.dao.plan(planId)!!.read<PlannedPayment>().occurrenceDates(june.plusMonths(1), june.plusMonths(1)).isNotEmpty())
+        val july = june.plusMonths(1)
+        planning.deletePayment(budget.id, planId, july, PaymentDeletion.FUTURE)
+        assertTrue(repo.dao.plan(planId)!!.read<PlannedPayment>().occurrenceDates(july, july.plusYears(1)).isEmpty())
+        planning.deletePayment(budget.id, planId, today, PaymentDeletion.SERIES)
+        assertTrue(repo.dao.plan(planId)!!.read<PlannedPayment>().retired)
+        assertEquals(stored.id, repo.dao.plan(occurrenceId(planId, today))!!.read<PaymentOccurrence>().entryId)
+        assertEquals(stored, repo.dao.entries(budget.id).single())
+    }
+
+    @Test fun nameIsIndependentOfNoteAndOlderBackupsReceiveAName() = runBlocking {
+        val key = id()
+        val initial = Template("  My coffee  ", EntryType.EXPENSE, category.id, account.id, budget.currency, note = "Coffee shop")
+        planning.saveTemplate(budget.id, key, initial, shared = false)
+        assertEquals("My coffee", repo.dao.plan(key)?.read<Template>()?.name)
+        planning.saveTemplate(budget.id, key, initial.copy(name = "Afternoon coffee"), shared = false)
+        assertEquals("Coffee shop", repo.dao.plan(key)?.read<Template>()?.note)
+        assertTrue(runCatching { planning.saveTemplate(budget.id, key, initial.copy(name = " "), shared = false) }.isFailure)
+        val files = Portability(repo)
+        val original = files.export(listOf(budget.id), DateSpan())
+        val records = original.budgets.single()
+        val record = records.planning.single()
+        val unnamed = record.copy(payload = JsonObject(ledgerJson.parseToJsonElement(record.payload).jsonObject - "name").toString())
+        val previous = files.encode(original.copy(budgets = listOf(records.copy(planning = listOf(unnamed)))), false)
+        val recovered = files.decodeJson(previous).archive.budgets.single().planning.single().read<Template>()
+        assertEquals("Coffee shop", recovered.name)
+    }
+
 }
