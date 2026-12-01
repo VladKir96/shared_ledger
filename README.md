@@ -8,11 +8,13 @@ SharedLedger is a native Android expense tracker for personal and shared budgets
 
 - Track income, expenses, accounts, categories, and transfers. Search transactions and compare balances and spending in Analytics.
 - Explore every valued category in the **Home** donut. In **Transactions**, expand or collapse all filtered groups while keeping their totals visible. Pull down from the top to clear temporary filters. [Overview controls](docs/setup-guide.md#explore-and-reset-the-overview)
+- Reuse the three most frequently entered notes for the selected category and save common expenses or income as transaction templates. [Quick transaction entry](docs/setup-guide.md#quick-transaction-entry)
+- Track category limits, savings allocations, and upcoming payments in **Planning**. Compare up to four expense periods in **Analytics**. [Financial planning](docs/setup-guide.md#financial-planning) · [Compare expense periods](docs/setup-guide.md#compare-expense-periods)
 - Work offline with a local SQLite database. Cloud-enabled budgets queue edits locally and synchronize after reconnection.
 - Share budgets through one-use invitations. Owners manage access, Editors can record transactions, and Viewers have read-only access.
 - Preview conversions using automatically refreshed daily and historical rates. Supported starting currencies are RSD, EUR, RUB, USD, GBP, and CHF. Recorded conversions retain their rate and source, and manual overrides are available under **Settings → Exchange rates**. [Frankfurter v2](https://frankfurter.dev/) · [Currency API fallback](https://github.com/fawazahmed0/exchange-api)
 - Schedule recurring transactions and export budgets from **Settings → Import and export**. JSON preserves budget relationships and transfers. The [file format guide](docs/files.md) describes CSV mapping and import limits.
-- Receive configurable Android alerts for shared-budget expenses and income. [Firebase and Supabase push setup](docs/setup-guide.md#firebase-push-notification-setup)
+- Receive shared-budget activity alerts and scheduled payment reminders. Choose who receives each payment reminder and open the payment or its transaction editor from the notification. [Payment reminders](docs/setup-guide.md#configure-upcoming-payment-reminders) · [Firebase and Supabase push setup](docs/setup-guide.md#firebase-push-notification-setup)
 - Check for signed APK updates and open Android’s installer from **Settings → About → App Updates**. [GitHub releases and signing](docs/setup-guide.md#building-and-publishing-sharedledger-releases)
 - Choose English, Russian, or Serbian for core interface labels. Some messages and default category names are in English. Currency amounts and dates follow the device format.
 

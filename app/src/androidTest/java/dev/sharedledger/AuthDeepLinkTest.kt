@@ -98,7 +98,7 @@ class AuthDeepLinkTest {
         .getActivitiesInStage(Stage.RESUMED).filterIsInstance<MainActivity>().singleOrNull()
 
     private fun awaitText(value: String) {
-        ui.waitUntil(10_000) { ui.onAllNodesWithText(value).fetchSemanticsNodes().isNotEmpty() }
+        ui.waitUntil(10_000) { ui.onAllNodesWithText(value).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty() }
         ui.onNodeWithText(value).assertIsDisplayed()
     }
 }

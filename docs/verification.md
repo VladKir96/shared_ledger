@@ -163,3 +163,40 @@ python3 -m unittest discover -s scripts/tests
 ```
 
 The public GitHub origin and its empty release history were verified with read-only requests. The stable manifest and the signed update remain available locally for manual publication. Live update discovery requires that publication. [Publication and signing guide](setup-guide.md#building-and-publishing-sharedledger-releases)
+
+## Planning and expense comparison
+
+Run the Android checks and build.
+
+```sh
+./gradlew testDebugUnitTest lintDebug
+./gradlew assembleDebug
+./gradlew connectedDebugAndroidTest
+```
+
+The planning tests use synthetic data. They cover note ranking, current and historical limit arithmetic, original goal and converted amounts, month-end recurrence, offline duplicate completion, Room 7 → 8, JSON round trips, and expense comparison with currency, account, and member filters. `PlanningUiTest` checks template prefilling, note chips, Planning navigation, and the Analytics comparison. To save its screens into the emulator's app cache, pass `-Pandroid.testInstrumentationRunnerArguments.planningScreenshots=true`.
+
+On a disposable Supabase installation, apply the migrations and run `supabase/tests/planning.sql` with `psql -v ON_ERROR_STOP=1`. The SQL fixtures roll back. They check private visibility and membership revocation, role enforcement, old-client snapshots and push registration, linked occurrence races and retries, and notification preference and delivery checks.
+
+For a two-device cloud acceptance test, use separate authenticated members of the same test budget.
+
+1. Enable planning alerts on each device. Add a private template and goal on A. Verify that B cannot see them. Add a shared goal and confirm that B can see it.
+2. Set an expense limit with 80%, 90%, and 100% thresholds. Enter a converted expense that crosses all three. Verify a single highest-threshold alert, then edit the same transaction and verify that the same threshold does not alert again. Disable ordinary expense alerts on B to confirm planning alerts remain independent.
+3. Contribute to the shared goal from A. Confirm that B receives a contribution alert and that the account balance stays the same. Check that contribution alerts exclude their authors. A milestone alert can also be sent when a contribution reaches a threshold.
+4. Schedule a shared payment assigned to B with a same-day reminder and verify that A does not receive the assignment reminder. Repeat with an unassigned payment and both members opted in. Complete or skip an occurrence and verify that it no longer generates reminders.
+5. Put both devices offline and complete the same occurrence, or link it on one device and record a new entry on the other. Reconnect and verify both devices converge on one completed occurrence and one linked actual transaction. Inspect the existing sync status for any rejected draft.
+6. Revoke a member and verify that a subsequent sync removes access to the plans and that notification details are unavailable.
+
+
+## Scheduled payment reminders and template names
+
+Run `./gradlew testDebugUnitTest lintDebug` and `./gradlew assembleDebug`. The Android reminder UI and notification action tests can run with `./gradlew connectedDebugAndroidTest` on a disposable Android device. Grant `android.permission.POST_NOTIFICATIONS` before running the notification action test. Run `supabase/tests/payment_reminders.sql` after migrations in a disposable PostgreSQL/Supabase environment.
+
+After applying the migration to a test project, perform this two-device acceptance test with separate authenticated members.
+
+1. Enable global push and **Upcoming payment reminders** on both devices. Assign a shared test payment to A and select only B as the recipient. Schedule a reminder for a future minute in the displayed time zone, then put B's app in the background. Expect the notification on B. Repeat with A and B selected and confirm A can receive a reminder for a payment A created.
+2. Tap **View payment** and check the occurrence date. Tap **Mark as paid** and check the editor's fields, then cancel it. Verify the occurrence remains open. Repeat with an incoming payment to check **Mark as received**. Test with a Viewer to verify the absence of the completion action.
+3. Complete an occurrence before another offset is due. Sync both members and verify that the later alert never arrives. Try a previously displayed completion action or race a completion from both members and verify a single linked financial transaction.
+4. Remove one offset, disable reminders, and exercise each recurring deletion scope. Sync the changes. Verify that other occurrences and previously paid transactions remain. Remove B as a budget member and confirm that a targeted alert cannot be delivered or opened on B's device.
+5. Disable only payment reminders for B and verify that ordinary activity follows its own preferences. On a local-only budget, repeat with airplane mode and confirm the notification actions still open the expected local payment.
+6. Save two templates in the same category with different names and notes. Rename one and check its title in Home, the editor's quick picker, Settings, and a JSON backup. Repeat in a shared test budget to verify both devices receive the names.

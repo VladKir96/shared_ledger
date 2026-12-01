@@ -1,0 +1,123 @@
+package dev.sharedledger.data
+
+import dev.sharedledger.domain.*
+import kotlinx.serialization.encodeToString
+import java.time.LocalDate
+import java.util.UUID
+
+internal fun PlanningRecord.references(): Map<String, String> = when (kind) {
+    PlanKind.TEMPLATE -> read<Template>().let { mapOf("account" to it.accountId, "category" to it.categoryId) }
+    PlanKind.LIMIT -> mapOf("category" to read<SpendingLimit>().categoryId)
+    PlanKind.GOAL -> read<SavingsGoal>().accountId?.let { mapOf("account" to it) }.orEmpty()
+    PlanKind.CONTRIBUTION -> read<GoalContribution>().let {
+        listOfNotNull("goal" to it.goalId, it.accountId?.let { id -> "account" to id }, it.entryId?.let { id -> "entry" to id }).toMap()
+    }
+    PlanKind.PAYMENT -> read<PlannedPayment>().let {
+        listOfNotNull("category" to it.categoryId, it.accountId?.let { id -> "account" to id }).toMap()
+    }
+    PlanKind.OCCURRENCE -> read<PaymentOccurrence>().let {
+        listOfNotNull("payment" to it.paymentId, it.entryId?.let { id -> "entry" to id }).toMap()
+    }
+    else -> error("Unknown planning kind")
+}
+
+internal fun PlanningRecord.remapped(
+    budget: Budget, newId: String, accounts: Map<String, String>, categories: Map<String, String>,
+    plans: Map<String, String>, entries: Map<String, String>
+): PlanningRecord? {
+    val encoded = when (kind) {
+        PlanKind.TEMPLATE -> read<Template>().let {
+            ledgerJson.encodeToString(it.copy(accountId = accounts[it.accountId] ?: it.accountId,
+                categoryId = categories[it.categoryId] ?: it.categoryId))
+        }
+        PlanKind.LIMIT -> read<SpendingLimit>().let {
+            if (it.currency != budget.currency) return null
+            ledgerJson.encodeToString(it.copy(categoryId = categories[it.categoryId] ?: it.categoryId, replaces = null))
+        }
+        PlanKind.GOAL -> read<SavingsGoal>().let { ledgerJson.encodeToString(it.copy(accountId = accounts[it.accountId])) }
+        PlanKind.CONTRIBUTION -> read<GoalContribution>().let {
+            val goal = plans[it.goalId] ?: return null
+            ledgerJson.encodeToString(it.copy(goalId = goal, accountId = accounts[it.accountId], entryId = entries[it.entryId],
+                originalContributor = it.originalContributor ?: creator.takeIf { budget.id == budgetId }))
+        }
+        PlanKind.PAYMENT -> read<PlannedPayment>().let {
+            val sameCloudBudget = budget.id == budgetId && budget.principal != null
+            val reminder = it.reminders()
+            ledgerJson.encodeToString(it.copy(accountId = accounts[it.accountId], categoryId = categories[it.categoryId] ?: it.categoryId,
+                assignee = it.assignee.takeIf { sameCloudBudget }, reminderDays = null,
+                reminder = if (sameCloudBudget) reminder else reminder.copy(mode = ReminderRecipients.CREATOR, members = emptySet(), onlyUser = null)))
+        }
+        PlanKind.OCCURRENCE -> read<PaymentOccurrence>().let {
+            val payment = plans[it.paymentId] ?: return null
+            val entry = entries[it.entryId]
+            if (it.status == PaymentStatus.COMPLETED && entry == null) return null
+            ledgerJson.encodeToString(it.copy(paymentId = payment, entryId = entry))
+        }
+        else -> return null
+    }
+    return copy(id = newId, budgetId = budget.id, creator = budget.principal,
+        shared = budget.principal != null && (shared || kind == PlanKind.LIMIT), payload = encoded)
+}
+
+internal fun BudgetArchive.validatePlanning() {
+    val parent = planning.associateBy(PlanningRecord::id)
+    val entryIds = entries.mapTo(hashSetOf(), Entry::id)
+    require(parent.size == planning.size) { "The archive repeats a planning record." }
+    for (record in planning) {
+        require(UUID.fromString(record.id).toString() == record.id && record.kind in PlanKind.all &&
+            record.budgetId == budget.id && record.payload.length <= 12000 && record.deletedAt == null)
+        val refs = record.references()
+        require(refs["goal"]?.let { parent[it]?.kind == PlanKind.GOAL } != false &&
+            refs["payment"]?.let { parent[it]?.kind == PlanKind.PAYMENT } != false &&
+            refs["entry"]?.let { it in entryIds } != false)
+        refs.values.forEach { require(UUID.fromString(it).toString() == it) }
+        fun amount(value: String, currency: String, positive: Boolean = true) {
+            currency.validCurrency()
+            val decimal = requireNotNull(parseMoney(value))
+            require(if (positive) decimal.signum() > 0 else decimal.signum() != 0)
+        }
+        when (record.kind) {
+            PlanKind.TEMPLATE -> record.read<Template>().let {
+                if (it.name.isNotBlank()) it.name.cleanName()
+                it.currency.validCurrency()
+                it.amount?.let { value -> amount(value, it.currency) }
+                require(it.type != EntryType.TRANSFER && it.note.length <= 2000)
+            }
+            PlanKind.LIMIT -> record.read<SpendingLimit>().let {
+                amount(it.amount, it.currency)
+                require(it.currency == budget.currency && (it.period != LimitPeriod.CUSTOM || it.end != null) &&
+                    (it.end == null || LocalDate.parse(it.end) >= LocalDate.parse(it.start)))
+                it.effectiveEnd()
+            }
+            PlanKind.GOAL -> record.read<SavingsGoal>().let {
+                it.name.cleanName(); amount(it.amount, it.currency); it.targetDate?.let(LocalDate::parse)
+            }
+            PlanKind.CONTRIBUTION -> record.read<GoalContribution>().let {
+                amount(it.amount, it.currency, false)
+                amount(it.goalAmount, parent.getValue(it.goalId).read<SavingsGoal>().currency, false)
+                require(parseValuationRate(it.rate) != null)
+                LocalDate.parse(it.date)
+            }
+            PlanKind.PAYMENT -> record.read<PlannedPayment>().let {
+                it.name.cleanName(); amount(it.amount, it.currency)
+                it.deletedFrom?.let(LocalDate::parse)
+                val config = it.reminders()
+                require(validReminderOffsets(config.offsets) && (!config.enabled || config.offsets.isNotEmpty() && !config.reviewRequired))
+                require(config.zone in java.time.ZoneId.getAvailableZoneIds() &&
+                    java.time.LocalTime.parse(config.localTime).toString() == config.localTime && config.localTime.length == 5)
+                (config.members + listOfNotNull(config.onlyUser)).forEach { id ->
+                    require(UUID.fromString(id).toString() == id)
+                }
+                require(it.type != EntryType.TRANSFER && it.interval in 1..366 &&
+                    (it.end == null || LocalDate.parse(it.end) >= LocalDate.parse(it.start)))
+                LocalDate.parse(it.start)
+            }
+            PlanKind.OCCURRENCE -> record.read<PaymentOccurrence>().let {
+                val day = LocalDate.parse(it.date)
+                require(record.id == occurrenceId(it.paymentId, day) && it.status in listOf(
+                    PaymentStatus.COMPLETED, PaymentStatus.CANCELLED, PaymentStatus.SKIPPED) &&
+                    (it.status == PaymentStatus.COMPLETED) == (it.entryId != null))
+            }
+        }
+    }
+}

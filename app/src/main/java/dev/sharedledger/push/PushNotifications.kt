@@ -28,6 +28,8 @@ import dev.sharedledger.MainActivity
 import dev.sharedledger.R
 import dev.sharedledger.data.ledgerJson
 import dev.sharedledger.domain.money
+import dev.sharedledger.domain.EntryType
+import java.time.ZoneId
 import dev.sharedledger.sync.CloudApi
 import dev.sharedledger.sync.CloudAuth
 import dev.sharedledger.sync.CloudError
@@ -71,14 +73,25 @@ data class PushDetails(
     val amount: String?,
     val currency: String,
     @SerialName("pending_conversion") val pendingConversion: Boolean,
-    @SerialName("lock_screen_details") val lockScreenDetails: Boolean
-)
+    @SerialName("lock_screen_details") val lockScreenDetails: Boolean,
+    @SerialName("payment_name") val paymentName: String? = null,
+    @SerialName("payment_type") val paymentType: EntryType? = null,
+    @SerialName("payment_day") val paymentDay: String? = null,
+    @SerialName("payment_offset") val paymentOffset: Int? = null,
+    @SerialName("payment_zone") val paymentZone: String? = null,
+    @SerialName("payment_at") val paymentAt: Long? = null,
+    @SerialName("can_complete") val canComplete: Boolean = false
+) {
+    fun paymentAddress() = if (kind == "payment_reminder" && paymentDay != null)
+        PaymentAddress.parse("$budgetId/$transactionId/$paymentDay") else null
+}
 
 @Singleton
 class PushNotifications @Inject constructor(
     @ApplicationContext private val context: Context,
     private val cloud: CloudApi,
-    private val auth: CloudAuth
+    private val auth: CloudAuth,
+    private val payments: PaymentNotifications
 ) {
     private val prefs = context.getSharedPreferences("ledger.push", Context.MODE_PRIVATE)
     private val manager = context.getSystemService(NotificationManager::class.java)
@@ -115,6 +128,7 @@ class PushNotifications @Inject constructor(
             putString("device", next)
             putStringSet("revoked", revoked)
             remove("seen")
+                    remove("paymentSlots")
         }
         cancelVisible()
         return next
@@ -147,10 +161,16 @@ class PushNotifications @Inject constructor(
         FirebaseMessaging.getInstance().register().awaitResult()
         val registration = FirebaseInstallations.getInstance().id.awaitResult()
         if (auth.session.value?.userId != session.userId) return@withLock
-        request(session, "ledger_push_bind", buildJsonObject {
+        val body = buildJsonObject {
             put("p_device", device)
             put("p_registration", registration)
-        })
+        }
+        try {
+            request(session, "ledger_planning_push_bind", body)
+        } catch (error: CloudError) {
+            if (error.status != 404) throw error
+            request(session, "ledger_push_bind", body)
+        }
     }
 
     @Synchronized
@@ -187,6 +207,26 @@ class PushNotifications @Inject constructor(
         }
     }
 
+    suspend fun planningSettings(budget: String, enabled: Boolean? = null): Boolean {
+        val session = auth.current() ?: throw CloudError(401, "Sign in first")
+        val value = request(session, "ledger_planning_push_settings", buildJsonObject {
+            put("p_budget", budget)
+            if (enabled != null) put("p_enabled", enabled)
+        })
+        check(auth.session.value?.userId == session.userId)
+        return ledgerJson.decodeFromJsonElement<Boolean>(value)
+    }
+
+    suspend fun paymentSettings(budget: String, enabled: Boolean? = null): Boolean {
+        val session = auth.current() ?: throw CloudError(401, "Sign in first")
+        val value = request(session, "ledger_payment_push_settings", buildJsonObject {
+            put("p_budget", budget)
+            if (enabled != null) put("p_enabled", enabled)
+        })
+        check(auth.session.value?.userId == session.userId)
+        return ledgerJson.decodeFromJsonElement<Boolean>(value)
+    }
+
     suspend fun details(event: String, user: String): PushDetails? {
         if (!configured || !isPushEvent(event)) return null
         val session = auth.current(expectedUserId = user) ?: return null
@@ -204,13 +244,32 @@ class PushNotifications @Inject constructor(
         auth.restore()
         val user = auth.session.value?.userId ?: return
         val details = details(event, user) ?: return
+        val address = details.paymentAddress()
+        if (address != null && details.paymentName != null && details.paymentType != null &&
+            details.paymentOffset != null && details.paymentZone != null) {
+            val identity = "$address/${details.paymentOffset}"
+            val zone = runCatching { ZoneId.of(details.paymentZone) }.getOrNull() ?: return
+            synchronized(this) {
+                if (!permitted || auth.session.value?.userId != user || prefs.getString("owner", null) != user ||
+                    identity in prefs.getStringSet("paymentSlots", emptySet()).orEmpty()) return
+                payments.post(event, PUSH_ID, PaymentNotice(address, details.paymentName, details.budget,
+                    details.amount?.toBigDecimalOrNull(), details.currency, details.paymentType, zone, details.paymentOffset,
+                    details.canComplete, details.lockScreenDetails), local = false, user = user,
+                    scheduled = details.paymentAt?.let(java.time.Instant::ofEpochMilli))
+                val slots = prefs.getStringSet("paymentSlots", emptySet()).orEmpty()
+                prefs.edit { putStringSet("paymentSlots", (slots + identity).toList().takeLast(2048).toSet()) }
+            }
+            return
+        }
         val resources = ContextCompat.getContextForLanguage(context)
-        val channel = when (details.kind) {
-            "expense" -> "shared-expenses"
-            "income" -> "shared-income"
+        val planningTitle = planningNoticeTitle(details.kind)
+        val channel = when {
+            planningTitle != null -> PLANNING_CHANNEL
+            details.kind == "expense" -> "shared-expenses"
+            details.kind == "income" -> "shared-income"
             else -> "shared-changes"
         }
-        val title = resources.getString(when (details.kind) {
+        val title = resources.getString(planningTitle ?: when (details.kind) {
             "expense" -> R.string.push_new_expense
             "income" -> R.string.push_new_income
             "edit" -> R.string.push_transaction_edited
@@ -219,7 +278,8 @@ class PushNotifications @Inject constructor(
         manager.createNotificationChannels(listOf(
             NotificationChannel("shared-expenses", resources.getString(R.string.push_expenses), NotificationManager.IMPORTANCE_DEFAULT),
             NotificationChannel("shared-income", resources.getString(R.string.push_income), NotificationManager.IMPORTANCE_DEFAULT),
-            NotificationChannel("shared-changes", resources.getString(R.string.push_changes), NotificationManager.IMPORTANCE_DEFAULT)
+            NotificationChannel("shared-changes", resources.getString(R.string.push_changes), NotificationManager.IMPORTANCE_DEFAULT),
+            planningChannel(resources)
         ))
         val amount = details.amount?.toBigDecimalOrNull()?.let { runCatching { money(it, details.currency, resources.resources.configuration.locales[0]) }.getOrNull() }
         val amountTitle = if (amount == null) title else resources.getString(R.string.push_amount_title, title, amount)

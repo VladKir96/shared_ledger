@@ -6,6 +6,7 @@ import androidx.core.view.WindowCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -125,6 +126,23 @@ fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> 
     Surface(modifier, shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
     }
+}
+
+@Composable
+internal fun FinancialProgressBar(
+    progress: () -> Float,
+    modifier: Modifier = Modifier.fillMaxWidth(),
+    color: Color = ProgressIndicatorDefaults.linearColor
+) {
+    LinearProgressIndicator(
+        progress = progress,
+        // A full track under the fill also closes the seam between Material 3's rounded caps.
+        modifier = modifier.background(ProgressIndicatorDefaults.linearTrackColor, CircleShape),
+        color = color,
+        trackColor = Color.Transparent,
+        gapSize = 0.dp,
+        drawStopIndicator = {}
+    )
 }
 
 @Composable

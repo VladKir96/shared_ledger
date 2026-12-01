@@ -20,6 +20,10 @@ import dev.sharedledger.sync.JoinedBudget
 import dev.sharedledger.sync.SyncEngine
 import dev.sharedledger.sync.RateNetwork
 import dev.sharedledger.push.PushNotifications
+import dev.sharedledger.push.PlanningNotices
+import dev.sharedledger.push.PaymentAddress
+import dev.sharedledger.push.PaymentNotifications
+import dev.sharedledger.push.planningNoticeTitle
 import dev.sharedledger.updates.AppUpdates
 
 data class LedgerState(
@@ -28,12 +32,17 @@ data class LedgerState(
     val entries: List<Entry> = emptyList(), val comparison: List<Entry> = emptyList(), val totals: Totals = Totals()
 )
 
-internal data class PushDestination(val budget: String, val user: String, val entry: String?)
+data class PushRequest(val event: String, val complete: Boolean, val local: Boolean)
+internal data class PushDestination(
+    val budget: String, val user: String?, val entry: String?, val planning: Boolean,
+    val payment: PaymentAddress? = null, val completeType: EntryType? = null
+)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class LedgerViewModel @Inject constructor(val repository: LedgerRepository, val auth: CloudAuth, val sync: SyncEngine, val recurring: Recurring, val portability: Portability,
-    val rates: Rates, val rateRefresh: RateRefresh, val rateNetwork: RateNetwork, val push: PushNotifications, val updates: AppUpdates) : ViewModel() {
+    val planning: Planning,
+    val rates: Rates, val rateRefresh: RateRefresh, val rateNetwork: RateNetwork, val push: PushNotifications, val planningNotices: PlanningNotices, val paymentNotifications: PaymentNotifications, val updates: AppUpdates) : ViewModel() {
     private val events = Channel<String>(Channel.BUFFERED)
     val messages = events.receiveAsFlow()
     val busy = MutableStateFlow(false)
@@ -41,7 +50,7 @@ class LedgerViewModel @Inject constructor(val repository: LedgerRepository, val 
     val joiningInvitation = joining.asStateFlow()
     private val callback = MutableStateFlow<AuthCallback?>(null)
     val authCallback = callback.asStateFlow()
-    private val pushEvent = MutableStateFlow<String?>(null)
+    private val pushEvent = MutableStateFlow<PushRequest?>(null)
     val pendingPush = pushEvent.asStateFlow()
     private var activeLink: AuthLink? = null
     private var nextLink: AuthLink? = null
@@ -58,7 +67,8 @@ class LedgerViewModel @Inject constructor(val repository: LedgerRepository, val 
 
     val state = combine(options, selection, period, filters, repository.principal) { (budgets, budget, prefs), (ledgerId, ledger), range, filter, principal ->
         val visible = budget?.takeIf { it.principal == null || it.principal == principal }
-        val data = ledger.takeIf { visible != null && ledgerId == visible.id } ?: Ledger()
+        val data = if (visible != null && ledgerId == visible.id)
+            ledger.copy(plans = ledger.plans.filter { it.deletedAt == null && it.visibleIn(visible) }) else Ledger()
         val currency = visible?.currency ?: prefs.defaultCurrency
         val names = data.categories.associate { it.id to it.name }
         val matching = filterEntries(data.entries, range.span, filter, names, currency)
@@ -78,23 +88,50 @@ class LedgerViewModel @Inject constructor(val repository: LedgerRepository, val 
         repository.preferences { it.copy(activeBudget = id) }
     }
 
-    fun acceptPush(event: String) { pushEvent.value = event }
+    fun acceptPush(event: String, complete: Boolean = false, local: Boolean = false) {
+        pushEvent.value = PushRequest(event, complete, local)
+    }
 
-    fun clearPush(event: String) { pushEvent.compareAndSet(event, null) }
+    fun clearPush(request: PushRequest) { pushEvent.compareAndSet(request, null) }
 
-    internal suspend fun openPush(event: String): PushDestination? {
+    internal suspend fun openPush(request: PushRequest): PushDestination? {
+        if (request.local) {
+            val address = paymentNotifications.localTarget(request.event) ?: return null
+            val budget = repository.dao.budget(address.budget)?.takeIf { it.principal == null && it.deletedAt == null }
+                ?: return null
+            return openPayment(request, budget, address, true)
+        }
         auth.restore()
         val user = auth.session.value?.userId ?: return null
-        push.details(event, user) ?: return null
+        push.details(request.event, user) ?: return null
         sync.synchronize()
-        val details = push.details(event, user) ?: return null
-        val budget = repository.dao.budget(details.budgetId)?.takeIf { it.type == BudgetType.SHARED && it.principal == user } ?: return null
-        if (auth.session.value?.userId != user || pushEvent.value != event) return null
+        val details = push.details(request.event, user) ?: return null
+        val planning = planningNoticeTitle(details.kind) != null
+        val budget = repository.dao.budget(details.budgetId)
+            ?.takeIf { (planning || it.type == BudgetType.SHARED) && it.principal == user && it.deletedAt == null } ?: return null
+        if (auth.session.value?.userId != user || pushEvent.value != request) return null
+        val payment = details.paymentAddress()
+        if (payment != null) return openPayment(request, budget, payment, details.canComplete)
+        if (request.complete) return null
         val entry = if (details.entryExists) repository.dao.entry(details.transactionId)
             ?.takeIf { it.budgetId == budget.id && it.deletedAt == null } else null
         clearOverviewFilters()
         repository.preferences { it.copy(activeBudget = budget.id) }
-        return PushDestination(budget.id, user, entry?.id)
+        return PushDestination(budget.id, user, entry?.id, planning)
+    }
+
+    private suspend fun openPayment(request: PushRequest, budget: Budget, address: PaymentAddress, canComplete: Boolean): PushDestination? {
+        val record = repository.dao.plan(address.payment)?.takeIf {
+            it.kind == PlanKind.PAYMENT && it.deletedAt == null && it.visibleIn(budget)
+        } ?: return null
+        val payment = record.read<PlannedPayment>()
+        if (payment.occurrenceDates(address.due, address.due).isEmpty() ||
+            repository.dao.plan(occurrenceId(record.id, address.due))?.let { it.deletedAt == null } == true ||
+            request.complete && (!canComplete || budget.role == Role.VIEWER) || pushEvent.value != request) return null
+        clearOverviewFilters()
+        repository.preferences { it.copy(activeBudget = budget.id) }
+        return PushDestination(budget.id, budget.principal, null, planning = true, payment = address,
+            completeType = payment.type.takeIf { request.complete })
     }
 
     fun acceptInvitation(input: String, failed: (String) -> Unit, finished: (downloaded: Boolean) -> Unit) {

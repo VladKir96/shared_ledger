@@ -17,8 +17,19 @@ internal val PendingChange.key get() = kind to recordId
 internal fun PendingChange.dependencies(body: JsonObject): List<Pair<String, String>> = buildList {
     if (kind == "budget") return@buildList
     add("budget" to budgetId)
+    if (kind == "planning") {
+        val item = body.string("payload")?.let { runCatching { ledgerJson.parseToJsonElement(it) as? JsonObject }.getOrNull() }
+        if (item != null) for ((dependency, field) in listOf(
+            "account" to "accountId", "category" to "categoryId", "entry" to "entryId",
+            "planning" to "goalId", "planning" to "paymentId", "planning" to "replaces"
+        )) {
+            item.string(field)?.let { add(dependency to it) }
+        }
+        return@buildList
+    }
     // A server-side deletion has no dependency on the locally edited relationships.
     if (deletesEntry(body) && (baseVersion > 0 || body.string("ruleId") == null)) return@buildList
+    (body["paymentOccurrence"] as? JsonObject)?.string("paymentId")?.let { add("planning" to it) }
     for ((kind, field) in listOf("account" to "accountId", "account" to "destinationId",
         "category" to "categoryId", "rule" to "ruleId")) {
         body.string(field)?.let { add(kind to it) }

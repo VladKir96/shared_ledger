@@ -498,6 +498,65 @@ Tap the calculator beside an amount field to open it with that field’s value. 
 
 **Category history** shows periodic expense or income totals in the budget currency using the saved conversions and active filters. Use **Categories** to compare categories. Days with no transactions show zero, and missing conversions appear as pending or partial amounts. Tap either chart to see the amounts for that point. Weeks and months use daily buckets, quarters use weekly buckets, and longer ranges use calendar months or groups of months. A single day uses one daily bucket because transactions store the date.
 
+### Quick transaction entry
+
+Choose an expense or income category to see up to three note suggestions. SharedLedger groups trimmed notes case-insensitively across the active budget's local history. Frequency comes first, followed by the most recent transaction. Tap a chip to fill the Note field. You can edit the note or switch categories without clearing it. In a shared budget, suggestions can include notes on transactions you already have permission to read.
+
+Create or organize templates in **Settings → Transaction templates**. You can also open a transaction's details and choose **Save as template**. Enter a distinct **Template name**, even when several templates use the same category. Saving from a transaction suggests its note or category as the name. You can rename the template without changing its note. Leave the amount empty when it changes each time. Mark your most-used templates as favorites and drag the reorder handle to arrange them. Choose **Templates** on Home or in the editor to prefill a new transaction dated today. Review the fields and confirm the save. The editor uses the same exchange-rate workflow as a regular entry. Templates start private. You can share one with the budget's members when the budget is connected to Supabase. Viewers can see shared templates in Settings and have read-only access.
+
+### Financial planning
+
+Open **Planning** and choose a budget.
+
+- **Spending limits.** Choose an expense category, amount in the budget currency, and weekly, monthly, yearly, or custom dates. Repeating limits reset on calendar boundaries and unused amounts expire. The card sums actual expenses using their recorded conversions, includes spending from all budget members, and flags pending amounts. Open **View transactions** to see the matching entries. Choose whether an edit begins in the current or a future period. Earlier periods retain their amounts.
+- **Savings goals.** Set a target amount, target date, and optional savings account. Add a contribution or withdrawal to track funds allocated to the goal. For another currency, confirm the conversion and SharedLedger stores the converted amount and rate. You can link an existing transfer into savings and each transfer may be linked once. Use **Contribution history** to see the allocation by member. Actual account balances come from the ordinary ledger. The goal displays estimated monthly savings and warns when visible allocations exceed the linked account balance.
+- **Payment calendar.** Add an expense or income and set a schedule, optional reminder, and optional member assignment. A monthly payment scheduled on the 31st falls on the last day of shorter months and returns to the 31st when available. Choose **Agenda** or **Calendar** and filter by member, type, or status. Existing recurring transactions also appear. To settle an occurrence, mark it paid or received and confirm the normal editor, or link an existing transaction. A completed occurrence uses one ledger entry. You can also skip or cancel an occurrence without creating an entry.
+- **Permissions.** Owners and Editors can write planning records. Viewers can read shared records. Templates, goals, and planned payments have a privacy toggle in connected budgets. Personal plans remain visible to their creator, including on their other signed-in devices. Unconnected budgets keep their plans on the device.
+
+### Compare expense periods
+
+In **Analytics**, scroll to **Period comparison**. The automatic comparison uses the selected date filter and the preceding period. For a period in progress, each line covers the same number of elapsed days where possible. Turn on **Compare full historical periods** to use the entire previous period. For custom analysis, select an initial range and up to three comparison ranges, then choose the baseline.
+
+The totals show known expenses and per-day averages. The comparison uses current filters and recorded budget-currency amounts. Transfers and deleted transactions are excluded. A zero baseline with new spending is labeled **New spending**. Pending conversions are flagged. The cumulative chart aligns series by days elapsed and groups long histories into larger buckets while keeping exact totals. Category rows can be sorted by absolute or percentage change.
+
+### Enable planning notifications
+
+Under **Settings → Notifications**, allow Android notifications and choose which alerts to receive for each budget. **Planning notifications** covers spending thresholds and savings goals. **Upcoming payment reminders** controls scheduled payments independently of expense and income activity. For cloud budgets, the global push switch also applies. Android exposes a separate channel for upcoming payments.
+
+### Configure upcoming payment reminders
+
+1. Open **Planning → Payment calendar**. Add a payment or open **Payment details → Edit**.
+2. Turn on **Enable reminders**. Choose up to 16 offsets. Check any of the presets or choose **Add custom reminder** to enter a unique offset from 1 to 365 days. A preset can be unchecked and a custom offset has its own remove button. **Remove all reminders** disables reminders and empties the list. Turning the switch off preserves the list for later.
+3. Choose **Notification time**. The picker follows Android's 12-hour or 24-hour setting. New payments start at 09:00 in the device's current time zone. The same stored time zone applies on each device. Review the next scheduled reminder before saving.
+4. For a shared payment, choose **Assigned member**, **Only me**, specific active members, or all members under **Notify**. This setting is separate from the member responsible for the payment. If an assigned-member payment is unassigned, eligible members can receive the reminder. Replace former members when the editor shows a reassignment message. A personal payment uses its owner.
+5. Tap **View payment**, or tap the notification itself, to open its occurrence. **Mark as paid** and **Mark as received** open the normal editor with the expected amount, account, category, currency, and note. Confirm the transaction to record it. Completion, skipping, cancellation, and deletion stop later reminders for that occurrence.
+6. Choose **Delete payment** in the details or editor and confirm the scope. A recurring payment can be deleted for one occurrence, from the selected date onward, or for the whole series. Completed payment history and financial transactions are retained.
+
+On a device with a local-only budget, WorkManager checks the next reminder and reconciles after reboot, package replacement, and time changes. Android background restrictions can delay local delivery. For shared or synced personal budgets, Supabase schedules reminders from the payment's local calendar dates and the existing Cron job feeds the notification outbox once a minute. Both schedulers allow a two-hour window to recover from delays. Delivery time also depends on Android, connectivity, and FCM. In a clock gap, the scheduled time moves forward by the gap. During a repeated hour, it uses the later instant. Existing valid single offsets use 09:00 UTC until edited. Ambiguous legacy values are disabled and marked for review.
+
+### Deploy payment reminders to Supabase
+
+From the repository root, use the linked project with the current Supabase CLI. Review the dry-run output and apply pending versions in order.
+
+```sh
+supabase migration list --remote
+supabase db push --remote --dry-run --skip-vault
+supabase db push --remote --skip-vault
+```
+
+The reminder migration is `202612010001_payment_reminders.sql`. It follows `202611300001_financial_planning.sql` and `202611300002_planning_notifications.sql`. The existing `dispatch-push` deployment keeps sending data-only FCM messages. Android uses the event ID to fetch authorized details and render action buttons. Verify that the `sharedledger-push` Cron job is active with the following read-only query.
+
+```sh
+supabase db query --remote --read-only "select jobname, schedule, active from cron.job where jobname = 'sharedledger-push'"
+```
+
+If the worker or Cron are absent, configure the existing Firebase service account and Vault entries using the [Firebase setup](#firebase-push-notification-setup), then run these commands.
+
+```sh
+supabase functions deploy dispatch-push --use-api --no-verify-jwt
+supabase db query --remote --file supabase/scripts/schedule-push.sql
+```
+
 ### Recording bank conversions
 
 1. Add an expense or income. Select the account and then the original transaction currency. A USD account and an RSD purchase open the two-amount editor.

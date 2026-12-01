@@ -134,6 +134,7 @@ internal class ImportMerge(private val repo: LedgerRepository) {
         var duplicates = 0
         var changedCurrency = 0
         val taken = hashSetOf<String>()
+        val entryMap = mutableMapOf<String, String>()
         for (entry in source.entries) {
             val rule = entry.ruleId?.let(ruleIds::getValue)
             val occurrence = rule?.let { occurrences[it to entry.date] }
@@ -149,6 +150,7 @@ internal class ImportMerge(private val repo: LedgerRepository) {
                 destinationAmount = entry.destinationAmount?.importDecimal(),
                 bankConversion = entry.bankConversion?.copy(learningEligible = false), budgetRateConfirmedAt = null)
             require(taken.add(linked.id)) { "The file maps more than one transaction to the same record." }
+            entryMap[entry.id] = linked.id
             if (mapped.existing != null) {
                 if (mapped.existing.deletedAt == null && mapped.existing.sameImport(linked)) duplicates++
                 else {
@@ -163,16 +165,42 @@ internal class ImportMerge(private val repo: LedgerRepository) {
             entries.add(adjusted)
         }
         if (changedCurrency > 0) warnings += "$changedCurrency transactions will use the destination currency for budget reporting. Missing historical conversions stay pending."
+        val savedPlanning = dao.planning(budget.id).filter { it.visibleIn(budget) }.associateBy(PlanningRecord::id)
+        val planMap = mutableMapOf<String, String>()
+        val planning = mutableListOf<PlanningRecord>()
+        val mappedLimits = savedPlanning.values.filter { it.kind == PlanKind.LIMIT && it.deletedAt == null }
+            .map { it.read<SpendingLimit>() }.toMutableList()
+        for (record in source.planning.sortedBy { if (it.kind in setOf(PlanKind.OCCURRENCE, PlanKind.CONTRIBUTION)) 1 else 0 }) {
+            val preferred = if (record.kind == PlanKind.OCCURRENCE) record.read<PaymentOccurrence>().let { item ->
+                planMap[item.paymentId]?.let { occurrenceId(it, LocalDate.parse(item.date)) }
+            } else null
+            val mapped = context.find("planning", record.id, savedPlanning, dao::plan, preferred)
+            context.remember("planning", record.id, mapped.id, mapped.existing)
+            if (mapped.existing != null) {
+                require(mapped.existing.kind == record.kind)
+                if (mapped.existing.deletedAt == null) planMap[record.id] = mapped.id
+                continue
+            }
+            val adjusted = record.remapped(budget, mapped.id, accountMap.mapValues { it.value.id },
+                categoryMap.mapValues { it.value.id }, planMap, entryMap)
+            if (adjusted == null || adjusted.kind == PlanKind.LIMIT && mappedLimits.any { limitsOverlap(it, adjusted.read()) }) {
+                warnings += "A planning record could not be merged because its currency, period or linked entry is unavailable."
+                continue
+            }
+            if (adjusted.kind == PlanKind.LIMIT) mappedLimits += adjusted.read<SpendingLimit>()
+            planMap[record.id] = mapped.id
+            planning += adjusted
+        }
         val accountDetails = accountMap.values.mapNotNull { it.existing }.map { "Reuse ${it.name} (${it.currency})" } +
             accounts.map { "Create ${it.name} (${it.currency})" }
         val categoryDetails = categoryMap.values.mapNotNull { it.existing }.map { "Reuse ${it.name} (${it.type.name.lowercase()})" } +
             categories.map { "Create ${it.name} (${it.type.name.lowercase()})" }
         val fingerprint = importId(context.links.joinToString("|") { "${it.kind}:${it.sourceId}:${it.targetId}" } +
-            entries.joinToString("|", prefix = "|") { it.id } + (existing == null))
+            entries.joinToString("|", prefix = "|") { it.id } + planning.joinToString("|") { it.id } + (existing == null))
         return Plan(ImportReview(budget, entries.size, accounts.size, accountMap.size - accounts.size,
             categories.size, categoryMap.values.count { it.existing != null }, duplicates, attention, warnings,
             accountDetails, categoryDetails, entries.firstOrNull(), fingerprint),
-            existing == null, accounts + categories + rules + entries, context.links)
+            existing == null, accounts + categories + rules + entries + planning, context.links)
     }
 }
 

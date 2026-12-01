@@ -52,6 +52,7 @@ internal fun NotificationSettings(state: LedgerState, vm: LedgerViewModel) {
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         permitted = push.permitted
         push.enqueue()
+        dev.sharedledger.sync.Background.enqueueRecurring(context)
     }
     LifecycleResumeEffect(owner) {
         permitted = push.permitted
@@ -93,7 +94,7 @@ internal fun NotificationSettings(state: LedgerState, vm: LedgerViewModel) {
         item {
             Panel {
                 Text(stringResource(if (permitted) R.string.push_permission_on else R.string.push_permission_off))
-                if (push.configured) TextButton(onClick = {
+                TextButton(onClick = {
                     val activity = context as? Activity
                     if (!permitted && Build.VERSION.SDK_INT >= 33 && !push.permissionAsked &&
                         (activity == null || !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS))) {
@@ -117,6 +118,9 @@ internal fun NotificationSettings(state: LedgerState, vm: LedgerViewModel) {
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
         }
+        items(state.budgets, key = { "planning:${it.id}" }) { budget ->
+            BudgetPlanningNotifications(budget, vm, permitted, refresh)
+        }
         model?.let { loaded ->
             item {
                 Panel {
@@ -137,6 +141,59 @@ internal fun NotificationSettings(state: LedgerState, vm: LedgerViewModel) {
             }
         }
     }
+}
+
+@Composable
+private fun BudgetPlanningNotifications(budget: dev.sharedledger.data.Budget, vm: LedgerViewModel, permitted: Boolean, refresh: Int) {
+    Panel {
+        Text(budget.name, style = MaterialTheme.typography.titleMedium)
+        BudgetNoticeSwitch(budget, refresh, R.string.plan_notifications, vm.push.configured,
+            { vm.planningNotices.enabled(budget.id) },
+            { vm.planningNotices.setEnabled(budget.id, it) }
+        ) { vm.push.planningSettings(budget.id, it) }
+        BudgetNoticeSwitch(budget, refresh, R.string.payment_reminders_channel, vm.push.configured,
+            { vm.paymentNotifications.enabled(budget.id) },
+            { vm.paymentNotifications.setEnabled(budget.id, it) }
+        ) { vm.push.paymentSettings(budget.id, it) }
+        if (!permitted) Text(stringResource(R.string.push_permission_off))
+    }
+}
+
+@Composable
+private fun BudgetNoticeSwitch(
+    budget: dev.sharedledger.data.Budget, refresh: Int, label: Int, configured: Boolean,
+    readLocal: () -> Boolean, writeLocal: (Boolean) -> Unit, remote: suspend (Boolean?) -> Boolean
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val cloud = budget.principal != null
+    var enabled by remember(budget.id, budget.principal, label) { mutableStateOf(if (cloud) null else readLocal()) }
+    var busy by remember(budget.id, label) { mutableStateOf(false) }
+    var error by remember(budget.id, label) { mutableStateOf(false) }
+    suspend fun load(value: Boolean?) {
+        busy = true
+        try {
+            enabled = remote(value)
+            error = false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            error = true
+        } finally {
+            busy = false
+        }
+    }
+    LaunchedEffect(budget.id, budget.principal, refresh) {
+        if (cloud && configured) load(null)
+    }
+    SettingSwitch(label, enabled == true, !busy && enabled != null) { value ->
+        if (cloud) scope.launch { load(value) } else {
+            writeLocal(value)
+            enabled = value
+            dev.sharedledger.sync.Background.enqueueRecurring(context)
+        }
+    }
+    if (error) Text(stringResource(R.string.push_settings_failed), color = MaterialTheme.colorScheme.error)
 }
 
 @Composable

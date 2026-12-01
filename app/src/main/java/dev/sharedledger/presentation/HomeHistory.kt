@@ -42,7 +42,8 @@ import java.text.NumberFormat
 import java.time.LocalDate
 
 @Composable
-fun HomeScreen(state: LedgerState, vm: LedgerViewModel, openEntry: (Entry) -> Unit, openHistory: (EntryType?, String?) -> Unit) {
+fun HomeScreen(state: LedgerState, vm: LedgerViewModel, openEntry: (Entry) -> Unit,
+               openTemplate: (String, EntryType) -> Unit, openHistory: (EntryType?, String?) -> Unit) {
     val budget = state.budget
     val list = rememberLazyListState()
     val chart = rememberDonutSelection(budget?.id)
@@ -93,6 +94,9 @@ fun HomeScreen(state: LedgerState, vm: LedgerViewModel, openEntry: (Entry) -> Un
             item("home-chart") {
                 Distribution(state.entries, budget.currency, state.ledger.categories, openHistory, chart, ::resetOverview,
                     swipeEnabled = true)
+            }
+            if (state.ledger.plans.any { it.kind == PlanKind.TEMPLATE }) item {
+                TemplateShortcut(state, chart.type) { id, template -> openTemplate(id, template.type) }
             }
             item {
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))

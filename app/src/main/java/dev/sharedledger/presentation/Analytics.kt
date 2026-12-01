@@ -145,6 +145,7 @@ fun AnalyticsScreen(state: LedgerState, vm: LedgerViewModel, drill: (EntryType, 
         }
         item("account-history") { AccountHistoryPanel(state) }
         item("category-history") { CategoryHistoryPanel(state, currency) }
+        item("period-comparison") { PeriodComparisonPanel(state) }
     }
 }
 
@@ -248,7 +249,7 @@ private fun Ranked(title: String, points: List<Point>, currency: String) {
         val max = points.maxOfOrNull { it.a }?.takeIf { it.signum() > 0 } ?: BigDecimal.ONE
         points.forEach {
             Measure(it.label, valuationMoney(it.a, currency, it.approximateA))
-            LinearProgressIndicator(progress = { normalized(it.a, max) }, modifier = Modifier.fillMaxWidth())
+            FinancialProgressBar(progress = { normalized(it.a, max) })
         }
     }
 }
