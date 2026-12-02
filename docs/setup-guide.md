@@ -532,9 +532,27 @@ Create or organize templates in **Settings → Transaction templates**. You can 
 Open **Planning** and choose a budget.
 
 - **Spending limits.** Choose an expense category, amount in the budget currency, and weekly, monthly, yearly, or custom dates. Repeating limits reset on calendar boundaries and unused amounts expire. The card sums actual expenses using their recorded conversions, includes spending from all budget members, and flags pending amounts. Open **View transactions** to see the matching entries. Choose whether an edit begins in the current or a future period. Earlier periods retain their amounts.
-- **Savings goals.** Set a target amount, target date, and optional savings account. Add a contribution or withdrawal to track funds allocated to the goal. For another currency, confirm the conversion and SharedLedger stores the converted amount and rate. You can link an existing transfer into savings and each transfer may be linked once. Use **Contribution history** to see the allocation by member. Actual account balances include balance adjustments. The goal displays estimated monthly savings and warns when visible allocations exceed the linked account balance.
+- **Savings goals.** Set a target amount and optional date. Open **Goal details → Allocate funds**, choose an existing account, and enter the amount in the account’s currency. Repeat for additional accounts. The details show allocations by account and identify each contributor on a shared goal. Edit an allocation to replace its amount, or remove it to release the funds. [Savings goal allocation and migration](#allocate-account-funds-to-a-savings-goal)
 - **Payment calendar.** Add an expense or income and set a schedule, optional reminder, and optional member assignment. A monthly payment scheduled on the 31st falls on the last day of shorter months and returns to the 31st when available. Choose **Agenda** or **Calendar** and filter by member, type, or status. Existing recurring transactions also appear. To settle an occurrence, mark it paid or received and confirm the normal editor, or link an existing transaction. A completed occurrence uses one ledger entry. You can also skip or cancel an occurrence without creating an entry.
 - **Permissions.** Owners and Editors can write planning records. Viewers can read shared records. Templates, goals, and planned payments have a privacy toggle in connected budgets. Personal plans remain visible to their creator, including on their other signed-in devices. Unconnected budgets keep their plans on the device.
+
+### Allocate account funds to a savings goal
+
+SharedLedger uses the latest reference rate to estimate progress in the goal’s currency. Previously cached quotes work offline. The allocation keeps its original account currency and amount. **Other allocations** includes amounts pledged from that account across goals, including the combined total for private goals. Goal names and individual amounts stay private. For cross-device checks, the allocation uses the account balance through the current UTC ledger date.
+
+If an expense or transfer reduces the money backing an allocation, open **Goal details** to see the account shortfall and edit or remove allocations. You can release the funds when completing or archiving a goal, or use **Release allocations** on a closed goal. Deleting a goal releases its allocations.
+
+Positive historical contributions with an explicit source account and matching native currency migrate when eligible. Goals with historical withdrawals retain those signed records for review. Under **Unassigned historical contributions**, use **Assign account** to select an account and enter the amount to reserve. The original contribution details remain available in the goal.
+
+For shared budgets, review and apply Supabase migration `202612020002_goal_allocations.sql` from the repository root. [Database setup](#5-apply-and-verify-the-database-migrations)
+
+```bash
+supabase migration list --remote
+supabase db push --remote --dry-run --skip-vault
+supabase db push --remote --skip-vault
+```
+
+Update all devices that use shared savings goals. If two devices allocate the same available funds while offline, the server accepts the first valid allocation and retains the conflicting attempt as a draft on the other device. Use **Savings goals → Discard draft**, then enter a new amount based on current funds. Local-only budgets can use the feature after updating the app.
 
 ### Compare expense periods
 

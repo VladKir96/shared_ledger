@@ -28,21 +28,35 @@ class PlannedCashFlowTest {
         assertEquals(listOf(1, 1, 1), with(sameCurrency) { listOf(completed, remaining, overdue) })
     }
 
-    @Test fun consolidatesWithOccurrenceDateRatesAndKeepsOriginalTotals() {
-        val next = day.plusDays(1)
+    @Test fun reconcilesBothUsdPaymentsAndBothRsdPaymentsAtOneReferenceRate() {
+        val items = listOf(
+            payment(EntryType.EXPENSE, "700"),
+            payment(EntryType.EXPENSE, "700"),
+            payment(EntryType.EXPENSE, "22.40", "USD"),
+            payment(EntryType.EXPENSE, "24.00", "USD")
+        )
+        val summary = plannedCashFlow(items, "RSD", mapOf("USD" to quote("107.92")))
+        assertEquals("1400", summary.byCurrency.getValue("RSD").expenses.storage())
+        assertEquals("46.4", summary.byCurrency.getValue("USD").expenses.storage())
+        assertEquals("6407.488", summary.totals.expenses.storage())
+        assertEquals("−6,407.49", "−" + moneyNumber(summary.totals.net.abs(), "RSD", java.util.Locale.US))
+        assertEquals(4, summary.totals.outgoing.count)
+        assertTrue(summary.unconverted.isEmpty())
+    }
+
+    @Test fun consolidatesMultipleCurrenciesAndKeepsOriginalTotals() {
         val items = listOf(
             payment(EntryType.EXPENSE, "22.40", "USD"),
             payment(EntryType.EXPENSE, "700"),
-            payment(EntryType.INCOME, "40", "USD", status = PaymentStatus.COMPLETED).copy(day = next),
+            payment(EntryType.INCOME, "40", "USD", status = PaymentStatus.COMPLETED),
             payment(EntryType.INCOME, "5", "EUR"),
             payment(EntryType.EXPENSE, "0.60", "USD")
         )
-        val quotes = mapOf(day to mapOf("USD" to quote("107.92"), "EUR" to quote("117.2")),
-            next to mapOf("USD" to quote("110", next)))
+        val quotes = mapOf("USD" to quote("107.92"), "EUR" to quote("117.2"))
         val summary = plannedCashFlow(items, "RSD", quotes)
-        assertEquals("4986", summary.totals.income.storage())
+        assertEquals("4902.8", summary.totals.income.storage())
         assertEquals("3182.16", summary.totals.expenses.storage())
-        assertEquals("1803.84", summary.totals.net.storage())
+        assertEquals("1720.64", summary.totals.net.storage())
         assertTrue(summary.totals.approximateIncome)
         assertTrue(summary.totals.approximateExpenses)
         assertEquals(listOf("EUR", "RSD", "USD"), summary.byCurrency.keys.toList())
@@ -58,7 +72,7 @@ class PlannedCashFlowTest {
             payment(EntryType.EXPENSE, "700"),
             payment(EntryType.EXPENSE, "5", "USD"),
             payment(EntryType.EXPENSE, "80", "CHF", status = PaymentStatus.OVERDUE)
-        ), "RSD", mapOf(day to mapOf("USD" to quote("107.92"))))
+        ), "RSD", mapOf("USD" to quote("107.92")))
         assertEquals(2, summary.totals.pending)
         assertFalse(summary.totals.incoming.hasAmount)
         assertTrue(summary.totals.outgoing.hasAmount)
@@ -66,24 +80,28 @@ class PlannedCashFlowTest {
         assertEquals("1239.6", summary.totals.expenses.storage())
         assertEquals("30", summary.byCurrency.getValue("GBP").income.storage())
         assertEquals("80", summary.byCurrency.getValue("CHF").expenses.storage())
+        assertEquals(setOf("GBP", "CHF"), summary.unconverted.keys)
+        assertEquals("30", summary.unconverted.getValue("GBP").income.storage())
+        assertEquals("80", summary.unconverted.getValue("CHF").expenses.storage())
         assertEquals(4, summary.remaining)
         assertEquals(1, summary.overdue)
     }
 
-    @Test fun netMatchesTheDisplayedIncomeAndExpensesAtBudgetPrecision() {
+    @Test fun roundsOnlyForDisplayAfterSubtractingFullPrecisionIncomeAndExpenses() {
         val summary = plannedCashFlow(listOf(
             payment(EntryType.INCOME, "0.06", "USD"),
             payment(EntryType.EXPENSE, "0.14", "USD")
-        ), "RSD", mapOf(day to mapOf("USD" to quote("0.1"))))
-        assertEquals("0.01", summary.totals.income.storage())
-        assertEquals("0.01", summary.totals.expenses.storage())
-        assertEquals("0", summary.totals.net.storage())
+        ), "RSD", mapOf("USD" to quote("0.1")))
+        assertEquals("0.006", summary.totals.income.storage())
+        assertEquals("0.014", summary.totals.expenses.storage())
+        assertEquals("-0.008", summary.totals.net.storage())
+        assertEquals("-0.01", summary.totals.net.forCurrency("RSD").storage())
         assertTrue(summary.totals.approximate)
     }
 
     private fun payment(type: EntryType, amount: String, currency: String = "RSD",
                         status: PaymentStatus = PaymentStatus.UPCOMING) =
-        CashFlowOccurrence(day, type, currency, amount.decimal(), status)
+        CashFlowOccurrence(type, currency, amount.decimal(), status)
 
-    private fun quote(value: String, date: LocalDate = day) = RateQuote(value, date.toString(), "Fixture")
+    private fun quote(value: String) = RateQuote(value, day.toString(), "Fixture")
 }

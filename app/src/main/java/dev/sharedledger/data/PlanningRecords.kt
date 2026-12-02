@@ -39,9 +39,11 @@ object PlanKind {
     const val LIMIT = "limit"
     const val GOAL = "goal"
     const val CONTRIBUTION = "contribution"
+    const val ALLOCATION = "allocation"
     const val PAYMENT = "payment"
     const val OCCURRENCE = "occurrence"
-    val all = setOf(TEMPLATE, LIMIT, GOAL, CONTRIBUTION, PAYMENT, OCCURRENCE)
+    val all = setOf(TEMPLATE, LIMIT, GOAL, CONTRIBUTION, ALLOCATION, PAYMENT, OCCURRENCE)
+    val children = setOf(CONTRIBUTION, ALLOCATION, OCCURRENCE)
 }
 
 @Serializable
@@ -77,6 +79,21 @@ data class GoalContribution(
     val date: String, val note: String = "", val accountId: String? = null, val entryId: String? = null,
     val originalContributor: String? = null
 )
+
+@Serializable
+data class GoalAllocation(
+    val goalId: String, val accountId: String, val currency: String, val amount: String,
+    val legacy: GoalContribution? = null
+)
+
+@Serializable
+@Entity(tableName = "private_goal_reservations", foreignKeys = [
+    ForeignKey(entity = Budget::class, parentColumns = ["id"], childColumns = ["budgetId"], onDelete = ForeignKey.CASCADE)
+])
+data class PrivateGoalReservations(@PrimaryKey val budgetId: String, val principal: String, val amounts: String)
+
+internal fun PrivateGoalReservations?.forBudget(budget: Budget): Map<String, String> =
+    if (this == null || principal != budget.principal) emptyMap() else ledgerJson.decodeFromString(amounts)
 
 @Serializable
 enum class ReminderRecipients { ASSIGNED, CREATOR, SELECTED, ALL }

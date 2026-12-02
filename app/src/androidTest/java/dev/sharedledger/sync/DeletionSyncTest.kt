@@ -194,6 +194,96 @@ class DeletionSyncTest {
         }
     }
 
+    @Test fun sharedPaymentEditsRecalculateForecastFromSyncedAmountsWithoutRevaluingEntries() = runBlocking {
+        val server = Server()
+        fun client(user: String) = Client(server, user, Room.inMemoryDatabaseBuilder(context, LedgerDatabase::class.java).build())
+        client(OWNER).use { owner ->
+            client(EDITOR).use { editor ->
+                assertTrue(owner.sync.synchronize())
+                assertTrue(editor.sync.synchronize())
+                val historic = editor.dao.entries(BUDGET)
+                val first = DAY.plusMonths(3).withDayOfMonth(1)
+                val month = first..first.plusDays(27)
+                val schedule = PlannedPayment("Recurring USD charge", EntryType.EXPENSE, CATEGORY, "USD", "22.40",
+                    first.toString(), frequency = Frequency.WEEKLY, interval = 2, end = month.endInclusive.toString())
+                val payment = id()
+                val day = DAY.toString()
+                editor.dao.put(Rate("USD", "RSD", day, day, "107.92", "Fixture"))
+                editor.dao.put(Rate("EUR", "RSD", day, day, "118", "Fixture"))
+                val quotes = editor.rates.observeForecast("RSD", setOf("USD", "EUR"), DAY).first()
+
+                suspend fun forecast(): PlannedCashFlow {
+                    val plans = editor.repo.observe(BUDGET).first().plans.filter { it.kind == PlanKind.PAYMENT && it.deletedAt == null }
+                    val occurrences = plans.flatMap { record ->
+                        val planned = record.read<PlannedPayment>()
+                        planned.occurrenceDates(month.start, month.endInclusive).map {
+                            CashFlowOccurrence(planned.type, planned.currency, planned.amount.decimal(), paymentStatus(it, DAY, null))
+                        }
+                    }
+                    return plannedCashFlow(occurrences, "RSD", quotes)
+                }
+
+                owner.planning.savePayment(BUDGET, payment, schedule, shared = true)
+                assertTrue(owner.sync.synchronize())
+                assertTrue(editor.sync.synchronize())
+                val synced = forecast()
+                assertEquals("44.8", synced.byCurrency.getValue("USD").expenses.storage())
+                assertEquals("4834.816", synced.totals.expenses.storage())
+                assertEquals(2, synced.remaining)
+
+                owner.planning.savePayment(BUDGET, payment, schedule.copy(currency = "EUR", amount = "25"), shared = true)
+                assertTrue(owner.sync.synchronize())
+                assertTrue(editor.sync.synchronize())
+                val edited = forecast()
+                assertEquals(setOf("EUR"), edited.byCurrency.keys)
+                assertEquals("5900", edited.totals.expenses.storage())
+
+                owner.planning.deletePayment(BUDGET, payment, first, PaymentDeletion.SERIES)
+                assertTrue(owner.sync.synchronize())
+                assertTrue(editor.sync.synchronize())
+                assertTrue(forecast().byCurrency.isEmpty())
+                assertEquals(historic, editor.dao.entries(BUDGET))
+            }
+        }
+    }
+
+    @Test fun concurrentOfflineAllocationsRetainARejectedDraftAndHidePrivateGoalDetails() = runBlocking {
+        val server = Server()
+        fun client(user: String) = Client(server, user, Room.inMemoryDatabaseBuilder(context, LedgerDatabase::class.java).build())
+        client(OWNER).use { owner ->
+            client(EDITOR).use { editor ->
+                val privateGoal = id()
+                val sharedGoal = id()
+                val winning = id()
+                val draft = id()
+                assertTrue(owner.sync.synchronize())
+                owner.planning.saveGoal(BUDGET, privateGoal, SavingsGoal("Private reserve", "100", "USD"), false)
+                owner.planning.saveGoal(BUDGET, sharedGoal, SavingsGoal("Together", "100", "USD"), true)
+                assertTrue(owner.sync.synchronize())
+                assertTrue(editor.sync.synchronize())
+                server.offline.add(EDITOR)
+                editor.planning.saveAllocation(BUDGET, draft, sharedGoal, ACCOUNT, "15")
+                owner.planning.saveAllocation(BUDGET, winning, privateGoal, ACCOUNT, "15")
+                assertTrue(owner.sync.synchronize())
+                assertFalse(editor.sync.synchronize())
+                assertNotNull(editor.dao.plan(draft))
+                server.offline.remove(EDITOR)
+                assertTrue(editor.sync.synchronize())
+                assertNull(editor.dao.plan(draft))
+                assertNull(editor.dao.plan(winning))
+                assertNull(editor.dao.plan(privateGoal))
+                assertEquals("15", editor.dao.privateReservations(BUDGET).forBudget(requireNotNull(editor.dao.budget(BUDGET)))[ACCOUNT])
+                val conflict = requireNotNull(editor.dao.pending("planning", draft))
+                assertEquals(0L, conflict.remoteVersion)
+                assertTrue(conflict.isGoalAllocation())
+                editor.sync.resolve(conflict, false)
+                assertNull(editor.dao.pending("planning", draft))
+                assertTrue(runCatching { editor.planning.saveAllocation(BUDGET, id(), sharedGoal, ACCOUNT, "7") }.isFailure)
+                assertEquals("21.5", editor.usdBalance().storage())
+            }
+        }
+    }
+
     @Test fun migrationScopesPreviouslyQueuedDeletionsWithoutChangingTheirPayload() {
         val body = """{"deletedAt":1795220000000,"accountAmount":"21.50"}"""
         val name = "outbox-upgrade"
@@ -220,7 +310,9 @@ class DeletionSyncTest {
     }
 
     private class Client(server: Server, user: String, private val db: LedgerDatabase) : AutoCloseable {
-        val repo = LedgerRepository(db, Rates(db, emptyList()))
+        val rates = Rates(db, emptyList())
+        val repo = LedgerRepository(db, rates)
+        val planning = Planning(repo, rates)
         init { repo.principal.value = user }
         val dao = repo.dao
         private val api = CloudApi(server.http, "https://ledger.example.test", "fixture")
@@ -287,8 +379,17 @@ class DeletionSyncTest {
                 })
                 "ledger_snapshot" -> reply(request, buildJsonObject {
                     put("seq", sequence)
-                    put("records", JsonArray(rows.values.filter { it.kind != "adjustment" }.map(ServerRow::envelope)))
+                    put("records", JsonArray(rows.values.filter { it.kind !in setOf("adjustment", "planning") }.map(ServerRow::envelope)))
                     put("adjustments", JsonArray(rows.values.filter { it.kind == "adjustment" }.map(ServerRow::envelope)))
+                    val plans = rows.values.filter { it.kind == "planning" }
+                    put("planning", JsonArray(plans.filter { it.body.string("shared") == "true" || it.body.string("creator") == user }
+                        .map(ServerRow::envelope)))
+                    put("privateGoalReservations", buildJsonObject {
+                        plans.filter { it.body.string("shared") == "false" && it.body.string("creator") != user }
+                            .mapNotNull { it.allocation() }.groupBy(GoalAllocation::accountId).forEach { (account, items) ->
+                                put(account, items.fold(BigDecimal.ZERO) { total, item -> total + item.amount.decimal() }.storage())
+                            }
+                    })
                     put("members", members)
                 })
                 "ledger_apply" -> apply(request)
@@ -310,6 +411,18 @@ class DeletionSyncTest {
             val old = rows[id]
             val deletes = body.string("deletedAt") != null
             val kind = args.string("p_kind")!!
+            val allocation = ServerRow(kind, body).allocation()
+            if (allocation != null && !deletes) {
+                val reserved = rows.values.filter { it.body.string("id") != id }.mapNotNull { it.allocation() }
+                    .filter { it.accountId == allocation.accountId }.fold(BigDecimal.ZERO) { total, item -> total + item.amount.decimal() }
+                if (reserved + allocation.amount.decimal() > BigDecimal("21.5")) {
+                    return reply(request, buildJsonObject {
+                        put("status", "conflict")
+                        put("version", old?.version ?: 0)
+                        put("body", old?.body ?: JsonNull)
+                    })
+                }
+            }
             if (kind == "adjustment" && !deletes) {
                 val ordinary = rows.values.filter { it.kind == "entry" && it.body.string("deletedAt") == null }
                     .map { ledgerJson.decodeFromJsonElement<Entry>(it.body) }
@@ -338,6 +451,10 @@ class DeletionSyncTest {
             }
             return reply(request, JsonObject(changed.envelope() + ("status" to JsonPrimitive(if (conflict) "conflict" else "ok"))))
         }
+
+        private fun ServerRow.allocation(): GoalAllocation? = body.string("payload")
+            ?.takeIf { kind == "planning" && body.string("kind") == PlanKind.ALLOCATION && body.string("deletedAt") == null }
+            ?.let(ledgerJson::decodeFromString)
 
         private fun reply(request: Request, json: JsonElement, status: Int = 200): Response =
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status).message("Fixture")

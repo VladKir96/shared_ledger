@@ -9,6 +9,7 @@ import dev.sharedledger.domain.*
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -51,6 +52,52 @@ class ExchangeRatesTest {
     }
 
     @After fun close() = db.close()
+
+    @Test fun forecastUsesLatestValidCachedPairWithoutTheHistoricalLookback() = runBlocking {
+        val old = today.minusMonths(2)
+        repo.dao.putRates(listOf(
+            observation("USD", "RSD", old, old, "107.92"),
+            observation("RSD", "USD", old.minusDays(1), old.minusDays(1), "0.01"),
+            observation("USD", "RSD", today, today, "0"),
+            observation("USD", "RSD", today, today, "121", MANUAL_RATE),
+            observation("USD", "RSD", today.plusDays(1), today.plusDays(1), "155"),
+            observation("RSD", "EUR", old, old, "0.008")
+        ))
+        val quotes = rates.observeForecast("RSD", setOf("RSD", "USD", "EUR", "CHF"), today).first()
+        assertEquals(setOf("USD", "EUR"), quotes.keys)
+        assertEquals("107.92", quotes.getValue("USD").value)
+        assertEquals(old.toString(), quotes.getValue("USD").date)
+        assertEquals("125", quotes.getValue("EUR").value)
+        assertEquals("121", rates.cached("USD", "RSD", today)?.value)
+        assertNull(rates.cached("RSD", "EUR", today, allowOlder = true))
+        assertTrue(provider.requests.isEmpty())
+    }
+
+    @Test fun forecastRefreshBatchesTodaysPairsAndKeepsCachedFallbackForMissingRates() = runBlocking {
+        val old = today.minusMonths(2)
+        repo.dao.put(observation("CHF", "RSD", old, old, "110"))
+        provider.response = { base, targets, day ->
+            targets.filter { it == "USD" }.map { observation(base, it, day, day.minusDays(1), "0.008") }
+        }
+        fallback.response = { base, targets, day ->
+            targets.filter { it == "EUR" }.map { observation(base, it, day, day, "0.01", fallback.name) }
+        }
+        val sources = setOf("RSD", "USD", "EUR", "CHF", "GBP")
+        val observed = rates.observeForecast("RSD", sources, today)
+        assertEquals(setOf("CHF"), observed.first().keys)
+        rates.refreshForecast("RSD", sources, today)
+        assertEquals(Request("RSD", sources - "RSD", today), provider.requests.single())
+        assertEquals(Request("RSD", sources - setOf("RSD", "USD"), today), fallback.requests.single())
+        val updated = observed.first()
+        assertEquals("125", updated.getValue("USD").value)
+        assertEquals("100", updated.getValue("EUR").value)
+        assertEquals("110", updated.getValue("CHF").value)
+        assertNull(updated["GBP"])
+
+        rates.refreshForecast("RSD", sources, today)
+        assertEquals(1, provider.requests.size)
+        assertEquals(1, fallback.requests.size)
+    }
 
     @Test fun dailyStartupRefreshBatchesCurrenciesAndReusesCompletedCache() = runBlocking {
         assertFalse(refresh.run(online = true, today = today))

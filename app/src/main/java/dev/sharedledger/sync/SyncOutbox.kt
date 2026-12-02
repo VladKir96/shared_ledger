@@ -14,6 +14,9 @@ internal fun PendingChange.deletesEntry(body: JsonObject? = payload()): Boolean 
 
 internal val PendingChange.key get() = kind to recordId
 
+internal fun PendingChange.isGoalAllocation(): Boolean =
+    kind == "planning" && payload()?.string("kind") == dev.sharedledger.data.PlanKind.ALLOCATION
+
 internal fun PendingChange.dependencies(body: JsonObject): List<Pair<String, String>> = buildList {
     if (kind == "budget") return@buildList
     add("budget" to budgetId)

@@ -250,10 +250,10 @@ class Portability @Inject constructor(private val repo: LedgerRepository) {
             }
             val planIds = value.planning.associate { it.id to it.id }
             val entryIds = value.entries.associate { it.id to it.id }
-            value.planning.sortedBy { if (it.kind in setOf(PlanKind.OCCURRENCE, PlanKind.CONTRIBUTION)) 1 else 0 }
+            value.planning.sortedBy { if (it.kind in PlanKind.children) 1 else 0 }
                 .forEach { record ->
                     val current = dao.plan(record.id)
-                    require(current == null || current.budgetId == budget.id && current.kind == record.kind) {
+                    require(current == null || current.budgetId == budget.id && current.matchesArchivedKind(record.kind)) {
                         "A planning record identifier belongs to another budget."
                     }
                     if (current == null) record.remapped(budget, record.id, accountMap, categoryMap, planIds, entryIds)

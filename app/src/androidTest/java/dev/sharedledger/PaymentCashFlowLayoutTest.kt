@@ -43,14 +43,14 @@ class PaymentCashFlowLayoutTest {
             val day = LocalDate.of(2026, 11, 15)
             runBlocking { db.ledger().put(Rate("USD", "RSD", day.toString(), day.toString(), "108", "Fixture")) }
             val occurrences = listOf(
-                CashFlowOccurrence(day, EntryType.INCOME, "USD", "10000000".decimal(), PaymentStatus.COMPLETED),
-                CashFlowOccurrence(day, EntryType.EXPENSE, "RSD", "1234567.89".decimal(), PaymentStatus.OVERDUE)
+                CashFlowOccurrence(EntryType.INCOME, "USD", "10000000".decimal(), PaymentStatus.COMPLETED),
+                CashFlowOccurrence(EntryType.EXPENSE, "RSD", "1234567.89".decimal(), PaymentStatus.OVERDUE)
             )
             val rates = Rates(db, emptyList())
             ui.setContent {
                 LedgerTheme(ThemeMode.DARK, dynamic = false) {
                     CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 1.85f)) {
-                        Box(Modifier.width(280.dp)) { PaymentSummary(occurrences, "RSD", rates) }
+                        Box(Modifier.width(280.dp)) { PaymentSummary(occurrences, "RSD", rates, day, online = false) }
                     }
                 }
             }

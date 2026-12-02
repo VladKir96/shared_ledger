@@ -24,7 +24,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
 @Composable
-private fun onlineRates(vm: LedgerViewModel): Boolean {
+internal fun onlineRates(vm: LedgerViewModel): Boolean {
     val flow = remember(vm.rateNetwork) { vm.rateNetwork.observe() }
     return flow.collectAsStateWithLifecycle(initialValue = vm.rateNetwork.available()).value
 }

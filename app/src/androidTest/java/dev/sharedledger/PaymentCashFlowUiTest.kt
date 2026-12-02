@@ -33,7 +33,9 @@ class PaymentCashFlowUiTest {
         val cash = Account(id(), budget.id, "Cash flow wallet", "RSD")
         val income = Category(id(), budget.id, "Cash flow salary", EntryType.INCOME, "wallet", 1)
         val expense = Category(id(), budget.id, "Cash flow bills", EntryType.EXPENSE, "bill", 1)
-        val first = LocalDate.now().minusMonths(1).withDayOfMonth(1)
+        val today = LocalDate.now()
+        val first = today.minusMonths(1).withDayOfMonth(1)
+        val future = today.plusMonths(3).withDayOfMonth(1)
         val salary = id()
         val subscription = id()
         val utilities = id()
@@ -71,8 +73,9 @@ class PaymentCashFlowUiTest {
             repo.dao.put(plan(utilities, "Utilities plan", expense, "RSD", "700", user, first.plusDays(2)))
             repo.dao.put(plan(skipped, "Skipped deposit", income, "GBP", "10", partner, first.plusDays(3)))
             repo.dao.put(occurrence(skipped, first.plusDays(3), PaymentStatus.SKIPPED))
-            repo.dao.put(Rate("RSD", "USD", first.plusDays(1).toString(), first.plusDays(1).toString(), "0.02", rateSource))
-            repo.dao.put(Rate("USD", "RSD", first.plusDays(1).toString(), first.plusDays(1).toString(), "107.92", rateSource))
+            repo.dao.put(Rate("USD", "RSD", first.plusDays(1).toString(), first.plusDays(1).toString(), "99", rateSource))
+            repo.dao.put(Rate("RSD", "USD", today.toString(), today.toString(), "0.02", rateSource))
+            repo.dao.put(Rate("USD", "RSD", today.toString(), today.toString(), "107.92", rateSource))
             repo.preferences { it.copy(activeBudget = budget.id, theme = ThemeMode.LIGHT, dynamicColor = false) }
             saved
         }
@@ -113,11 +116,29 @@ class PaymentCashFlowUiTest {
             val missingDay = first.plusDays(4).toString()
             runBlocking { repo.dao.put(plan(id(), "Travel plan", expense, "CHF", "5", partner, LocalDate.parse(missingDay))) }
             verifySummary("≈ 882.59 RSD", completed = 1, remaining = 3, overdue = 3)
-            val incomplete = "Totals are incomplete because some exchange rates are unavailable."
+            val incomplete = "Exchange rate unavailable for 5.00 CHF (Expenses)."
             summaryText(incomplete).assertExists()
-            runBlocking { repo.dao.put(Rate("CHF", "RSD", missingDay, missingDay, "120", rateSource)) }
+            ui.onNode(hasText("Expected expenses · Partial total") and hasText("≈ 3,117.41 RSD")).assertExists()
+            runBlocking { repo.dao.put(Rate("CHF", "RSD", today.toString(), today.toString(), "120", rateSource)) }
             verifySummary("≈ 282.59 RSD", completed = 1, remaining = 3, overdue = 3)
             summaryText(incomplete).assertDoesNotExist()
+
+            runBlocking {
+                repo.dao.put(plan(id(), "First dinar payment", expense, "RSD", "700", user, future))
+                repo.dao.put(plan(id(), "Second dinar payment", expense, "RSD", "700", user, future.plusDays(19)))
+                repo.dao.put(plan(id(), "First dollar payment", expense, "USD", "22.40", partner, future.plusDays(3)))
+                repo.dao.put(plan(id(), "Second dollar payment", expense, "USD", "24.00", partner, future.plusDays(25)))
+            }
+            val nextPeriod = hasContentDescription("Next period")
+            repeat(4) {
+                ui.onNodeWithTag("payment-agenda").performScrollToNode(nextPeriod)
+                ui.onNode(nextPeriod).performClick()
+            }
+            ui.onNodeWithText(Period(anchor = future).title()).assertExists()
+            verifySummary("≈ −6,407.49 RSD", completed = 0, remaining = 4, overdue = 0)
+            ui.onNodeWithTag("payment-currency-breakdown").performClick()
+            ui.onNode(hasText("46.40") and table).assertExists()
+            ui.onNode(hasText("1,400.00") and table).assertExists()
             assertEquals("125", runBlocking { repo.dao.entries(budget.id).single().amount })
 
             runBlocking { repo.preferences { it.copy(activeBudget = empty.id) } }
@@ -144,7 +165,7 @@ class PaymentCashFlowUiTest {
         ui.onNodeWithTag("payment-agenda").performScrollToNode(hasTestTag("planned-cash-flow"))
         try {
             ui.waitUntil(10_000) {
-                ui.onAllNodes(hasText("Expected net cash flow") and hasText(net)).fetchSemanticsNodes().isNotEmpty() &&
+                ui.onAllNodes(hasText("Expected net cash flow", substring = true) and hasText(net)).fetchSemanticsNodes().isNotEmpty() &&
                     ui.onAllNodes(hasTestTag("payment-count-remaining") and hasText(remaining.toString())).fetchSemanticsNodes().isNotEmpty()
             }
         } catch (e: ComposeTimeoutException) {

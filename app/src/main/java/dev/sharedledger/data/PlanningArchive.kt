@@ -5,6 +5,9 @@ import kotlinx.serialization.encodeToString
 import java.time.LocalDate
 import java.util.UUID
 
+internal fun PlanningRecord.matchesArchivedKind(kind: String): Boolean =
+    this.kind == kind || this.kind == PlanKind.ALLOCATION && kind == PlanKind.CONTRIBUTION && read<GoalAllocation>().legacy != null
+
 internal fun PlanningRecord.references(): Map<String, String> = when (kind) {
     PlanKind.TEMPLATE -> read<Template>().let { mapOf("account" to it.accountId, "category" to it.categoryId) }
     PlanKind.LIMIT -> mapOf("category" to read<SpendingLimit>().categoryId)
@@ -12,6 +15,7 @@ internal fun PlanningRecord.references(): Map<String, String> = when (kind) {
     PlanKind.CONTRIBUTION -> read<GoalContribution>().let {
         listOfNotNull("goal" to it.goalId, it.accountId?.let { id -> "account" to id }, it.entryId?.let { id -> "entry" to id }).toMap()
     }
+    PlanKind.ALLOCATION -> read<GoalAllocation>().let { mapOf("goal" to it.goalId, "account" to it.accountId) }
     PlanKind.PAYMENT -> read<PlannedPayment>().let {
         listOfNotNull("category" to it.categoryId, it.accountId?.let { id -> "account" to id }).toMap()
     }
@@ -39,6 +43,14 @@ internal fun PlanningRecord.remapped(
             val goal = plans[it.goalId] ?: return null
             ledgerJson.encodeToString(it.copy(goalId = goal, accountId = accounts[it.accountId], entryId = entries[it.entryId],
                 originalContributor = it.originalContributor ?: creator.takeIf { budget.id == budgetId }))
+        }
+        PlanKind.ALLOCATION -> read<GoalAllocation>().let {
+            val goal = plans[it.goalId] ?: return null
+            val account = accounts[it.accountId] ?: return null
+            ledgerJson.encodeToString(it.copy(goalId = goal, accountId = account, legacy = it.legacy?.let { legacy ->
+                legacy.copy(goalId = goal, accountId = accounts[legacy.accountId], entryId = entries[legacy.entryId],
+                    originalContributor = legacy.originalContributor ?: creator.takeIf { budget.id == budgetId })
+            }))
         }
         PlanKind.PAYMENT -> read<PlannedPayment>().let {
             val sameCloudBudget = budget.id == budgetId && budget.principal != null
@@ -97,6 +109,19 @@ internal fun BudgetArchive.validatePlanning() {
                 amount(it.goalAmount, parent.getValue(it.goalId).read<SavingsGoal>().currency, false)
                 require(parseValuationRate(it.rate) != null)
                 LocalDate.parse(it.date)
+            }
+            PlanKind.ALLOCATION -> record.read<GoalAllocation>().let {
+                amount(it.amount, it.currency)
+                require(accounts.any { account -> account.id == it.accountId })
+                val goal = parent.getValue(it.goalId)
+                require(goal.shared == record.shared)
+                it.legacy?.let { legacy ->
+                    require(legacy.goalId == it.goalId && legacy.note.length <= 2000)
+                    amount(legacy.amount, legacy.currency)
+                    amount(legacy.goalAmount, goal.read<SavingsGoal>().currency)
+                    require(parseValuationRate(legacy.rate) != null)
+                    LocalDate.parse(legacy.date)
+                }
             }
             PlanKind.PAYMENT -> record.read<PlannedPayment>().let {
                 it.name.cleanName(); amount(it.amount, it.currency)

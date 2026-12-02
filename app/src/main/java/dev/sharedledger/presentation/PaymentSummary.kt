@@ -32,36 +32,37 @@ import dev.sharedledger.R
 import dev.sharedledger.data.RateQuote
 import dev.sharedledger.data.Rates
 import dev.sharedledger.domain.*
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
 import java.math.BigDecimal
 import java.text.NumberFormat
 import java.time.LocalDate
 
 @Composable
-internal fun PaymentSummary(occurrences: List<CashFlowOccurrence>, currency: String, rates: Rates) {
-    val requests = remember(occurrences, currency) {
-        occurrences.filter { it.included && it.currency != currency }
-            .groupBy(CashFlowOccurrence::day)
-            .mapValues { (_, day) -> day.mapTo(mutableSetOf(), CashFlowOccurrence::currency) }
+internal fun PaymentSummary(occurrences: List<CashFlowOccurrence>, currency: String, rates: Rates, today: LocalDate, online: Boolean) {
+    val sources = remember(occurrences, currency) {
+        occurrences.asSequence().filter { it.included && it.currency != currency }.map { it.currency }.toSet()
     }
-    val observed by produceState(currency to emptyMap<LocalDate, Map<String, RateQuote?>>(), rates, currency, requests) {
-        if (requests.isEmpty()) {
-            value = currency to emptyMap()
+    val reference = currency to today
+    val observed by produceState(reference to emptyMap<String, RateQuote>(), rates, reference, sources) {
+        if (sources.isEmpty()) {
+            value = reference to emptyMap()
         } else {
-            val days = requests.map { (day, targets) ->
-                rates.observeInto(currency, targets, day).map { day to it }
-            }
-            combine(days) { it.toMap() }.collect { value = currency to it }
+            rates.observeForecast(currency, sources, today).collect { value = reference to it }
         }
     }
-    val quotes = observed.second.takeIf { observed.first == currency }.orEmpty()
+    var checking by remember(rates, reference, sources, online) { mutableStateOf(online && sources.isNotEmpty()) }
+    LaunchedEffect(rates, reference, sources, online) {
+        if (online && sources.isNotEmpty()) {
+            rates.refreshForecast(currency, sources, today)
+            checking = false
+        }
+    }
+    val quotes = observed.second.takeIf { observed.first == reference }.orEmpty()
     val summary = remember(occurrences, currency, quotes) { plannedCashFlow(occurrences, currency, quotes) }
-    PlannedCashFlowCard(summary, currency)
+    PlannedCashFlowCard(summary, currency, checking)
 }
 
 @Composable
-private fun PlannedCashFlowCard(summary: PlannedCashFlow, currency: String) {
+private fun PlannedCashFlowCard(summary: PlannedCashFlow, currency: String, checking: Boolean) {
     val totals = summary.totals
     val showBreakdown = summary.byCurrency.keys.any { it != currency }
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -70,7 +71,7 @@ private fun PlannedCashFlowCard(summary: PlannedCashFlow, currency: String) {
     val incomeColor = if (colors.surface.luminance() > .5f) Forest else Mint
     val expenseColor = colors.error
     val net = totals.net.takeIf { totals.pending == 0 || totals.incoming.hasAmount || totals.outgoing.hasAmount }
-    val netColor = when (net?.signum()) {
+    val netColor = when (net?.forCurrency(currency)?.signum()) {
         1 -> incomeColor
         -1 -> expenseColor
         else -> colors.onSurface
@@ -79,12 +80,17 @@ private fun PlannedCashFlowCard(summary: PlannedCashFlow, currency: String) {
     Panel(Modifier.fillMaxWidth().testTag("planned-cash-flow")) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(tr("Planned cash flow"), style = MaterialTheme.typography.titleMedium)
-            CashFlowMetric(tr("Expected income"), cashFlowAmount(totals.incoming, currency), incomeColor)
-            CashFlowMetric(tr("Expected expenses"), cashFlowAmount(totals.outgoing, currency), expenseColor)
-            CashFlowMetric(tr("Expected net cash flow"), cashFlowAmount(net, currency, totals.approximate), netColor, emphasized = true)
-            if (totals.pending > 0) {
-                Text(stringResource(R.string.plan_incomplete_cash_flow), color = colors.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall)
+            CashFlowMetric(cashFlowLabel("Expected income", totals.incoming.pending), cashFlowAmount(totals.incoming, currency), incomeColor)
+            CashFlowMetric(cashFlowLabel("Expected expenses", totals.outgoing.pending), cashFlowAmount(totals.outgoing, currency), expenseColor)
+            CashFlowMetric(cashFlowLabel("Expected net cash flow", totals.pending), cashFlowAmount(net, currency, totals.approximate),
+                netColor, emphasized = true)
+            if (checking && totals.pending > 0) {
+                Text(tr("Checking exchange rates…"), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            } else {
+                for ((code, amounts) in summary.unconverted) {
+                    if (amounts.incoming.count > 0) UnconvertedPaymentAmount(amounts.income, code, tr("Income"))
+                    if (amounts.outgoing.count > 0) UnconvertedPaymentAmount(amounts.expenses, code, tr("Expenses"))
+                }
             }
         }
         HorizontalDivider(color = colors.outlineVariant)
@@ -108,14 +114,26 @@ private fun PlannedCashFlowCard(summary: PlannedCashFlow, currency: String) {
     }
 }
 
+@Composable
+private fun cashFlowLabel(label: String, pending: Int): String =
+    if (pending == 0) tr(label) else "${tr(label)} · ${tr("Partial total")}"
+
+@Composable
+private fun UnconvertedPaymentAmount(amount: BigDecimal, currency: String, direction: String) {
+    Text(stringResource(R.string.plan_unconverted_cash_flow, money(amount, currency), direction),
+        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+}
+
 private fun cashFlowAmount(total: DirectionTotal, currency: String) =
     cashFlowAmount(total.amount.takeIf { total.count == 0 || total.hasAmount }, currency, total.approximate)
 
 private fun cashFlowAmount(amount: BigDecimal?, currency: String, approximate: Boolean): String =
     if (amount == null) "—" else (if (approximate) "≈ " else "") + cashFlowNumber(amount, currency) + " " + currency
 
-private fun cashFlowNumber(amount: BigDecimal, currency: String): String =
-    (if (amount.signum() < 0) "−" else "") + moneyNumber(amount.abs(), currency)
+private fun cashFlowNumber(amount: BigDecimal, currency: String): String {
+    val rounded = amount.forCurrency(currency)
+    return (if (rounded.signum() < 0) "−" else "") + moneyNumber(rounded.abs(), currency)
+}
 
 @Composable
 private fun CashFlowMetric(label: String, amount: String, color: Color, emphasized: Boolean = false) {

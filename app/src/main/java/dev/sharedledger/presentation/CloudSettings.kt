@@ -21,6 +21,7 @@ import dev.sharedledger.domain.*
 import dev.sharedledger.sync.Invitation
 import dev.sharedledger.sync.failureMessage
 import dev.sharedledger.sync.failureTitle
+import dev.sharedledger.sync.isGoalAllocation
 import dev.sharedledger.sync.string
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
@@ -37,8 +38,8 @@ fun CloudSettings(state: LedgerState, vm: LedgerViewModel, onBudgetJoined: () ->
     val changes by vm.repository.dao.pendingFlow().collectAsState(initial = emptyList())
     val principal = session?.userId
     val scopedChanges = changes.filter { principal != null && it.principal == principal }
-    val failures = scopedChanges.filter { it.failure != null }
-    val conflicts = scopedChanges.filter { it.remoteVersion != null && it.failure == null }
+    val failures = scopedChanges.filter { it.failure != null && !it.isGoalAllocation() }
+    val conflicts = scopedChanges.filter { it.remoteVersion != null && it.failure == null && !it.isGoalAllocation() }
     val lastSync by remember(principal) {
         principal?.let(vm.repository.dao::lastSyncFlow) ?: flowOf(null)
     }.collectAsState(initial = null)

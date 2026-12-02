@@ -41,9 +41,23 @@ class Rates @Inject constructor(private val db: LedgerDatabase, private val prov
         observeWindow(base, targets, day)
             .map { targets.associateWith { target -> cached(base, target, day, allowOlder, includeManual) } }
 
-    internal fun observeInto(target: String, sources: Set<String>, day: LocalDate) =
-        observeWindow(target, sources, day)
-            .map { sources.associateWith { base -> cached(base, target, day, allowOlder = true) } }
+    internal fun observeForecast(target: String, sources: Set<String>, today: LocalDate) =
+        dao.latestForecastRates(target, sources.filterNot { it == target }, today.toString()).map { rows ->
+            val quotes = mutableMapOf<String, RateQuote>()
+            for (rate in rows) {
+                val inverse = rate.base == target
+                val source = if (inverse) rate.target else rate.base
+                if (source !in quotes) quotes[source] = rate.quote(inverse)
+            }
+            quotes.toMap()
+        }
+
+    internal suspend fun refreshForecast(target: String, sources: Set<String>, today: LocalDate) {
+        val foreign = sources - target
+        for (batch in foreign.sorted().chunked(24)) {
+            ensure(target, batch.toSet(), today, today, includeManual = false)
+        }
+    }
 
     private fun observeWindow(currency: String, counterparts: Set<String>, day: LocalDate) =
         dao.observeRateWindow(currency, counterparts.toList(), day.minusDays(RATE_LOOKBACK).toString(), day.toString())
@@ -55,10 +69,6 @@ class Rates @Inject constructor(private val db: LedgerDatabase, private val prov
         val start = day.minusDays(RATE_LOOKBACK).toString()
         val direct = dao.rateWindow(base, target, start, end).filter { includeManual || it.source != MANUAL_RATE }
         val inverse = dao.rateWindow(target, base, start, end).filter { includeManual || it.source != MANUAL_RATE }
-        fun Rate.quote(invert: Boolean): RateQuote = if (invert) {
-            RateQuote(BigDecimal.ONE.divide(value.decimal(), MathContext.DECIMAL128).storage(), date, "$source (inverse)")
-        } else RateQuote(value, date, source)
-
         direct.find { it.date == end && it.source == MANUAL_RATE }?.let { return it.quote(false) }
         inverse.find { it.date == end && it.source == MANUAL_RATE }?.let { return it.quote(true) }
         val exactDirect = direct.firstOrNull { it.date == end }
@@ -75,6 +85,10 @@ class Rates @Inject constructor(private val db: LedgerDatabase, private val prov
         return if (inverseQuote != null && (directQuote == null || inverseQuote.date > directQuote.date)) inverseQuote.quote(true)
             else directQuote?.quote(false)
     }
+
+    private fun Rate.quote(invert: Boolean): RateQuote = if (invert) {
+        RateQuote(BigDecimal.ONE.divide(value.decimal(), MathContext.DECIMAL128).storage(), date, "$source (inverse)")
+    } else RateQuote(value, date, source)
 
     suspend fun convert(amount: BigDecimal, base: String, target: String, day: LocalDate, allowOlder: Boolean = false): Conversion? =
         cached(base, target, day, allowOlder)?.let { Conversion(it.convert(amount, target), it.value, it.date, it.source) }

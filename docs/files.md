@@ -54,5 +54,7 @@ Full JSON exports include templates, spending limits, savings goals, contributio
 
 Restore a complete backup to keep the relationships together. When merging into another budget, the import preview can flag overlapping limits, mismatched budget currencies, or conflicting history. Payment assignments are cleared when moving to a different budget so an existing assignment cannot target an unrelated member.
 
+Savings allocations are stored in the planning section of JSON backups with their goal, account, original currency, and amount. Converted legacy contributions carry their original history. Older JSON archives with contribution records can still be restored. Account-level totals for other members’ private goals are sync data and are excluded from exports.
+
 
 Payment reminder offsets and time zones are included in native JSON. When merging to a different budget or restoring to a local-only budget, selected recipients and assignments from the original budget are cleared. The payment retains its reminder timing. The notification target becomes the owner of the destination budget. Template names are included in JSON. Older unnamed templates use their note or category as a starting name.

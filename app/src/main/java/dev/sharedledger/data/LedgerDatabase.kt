@@ -25,6 +25,11 @@ interface LedgerDao {
     suspend fun plan(id: String): PlanningRecord?
     @Query("DELETE FROM planning_records WHERE id = :id")
     suspend fun removePlan(id: String)
+    @Query("SELECT * FROM private_goal_reservations WHERE budgetId = :budget")
+    suspend fun privateReservations(budget: String): PrivateGoalReservations?
+    @Query("SELECT * FROM private_goal_reservations WHERE budgetId = :budget")
+    fun privateReservationsFlow(budget: String): Flow<PrivateGoalReservations?>
+    @Upsert suspend fun put(value: PrivateGoalReservations)
     @Upsert suspend fun put(value: PlanningRecord)
     @Query("SELECT * FROM budgets WHERE deletedAt IS NULL AND (principal IS NULL OR principal = :principal) ORDER BY createdAt, id")
     fun budgets(principal: String?): Flow<List<Budget>>
@@ -88,6 +93,14 @@ interface LedgerDao {
     @Query("""SELECT * FROM rates WHERE date BETWEEN :start AND :end AND
         ((base = :base AND target IN (:targets)) OR (target = :base AND base IN (:targets)))""")
     fun observeRateWindow(base: String, targets: List<String>, start: String, end: String): Flow<List<Rate>>
+    @Query("""SELECT r.* FROM rates r
+        WHERE ((r.base = :target AND r.target IN (:sources)) OR (r.target = :target AND r.base IN (:sources)))
+        AND r.source != 'Manual' AND CAST(r.value AS REAL) > 0
+        AND r.date = (SELECT max(q.date) FROM rates q
+            WHERE q.base = r.base AND q.target = r.target AND q.date <= :day
+            AND q.source != 'Manual' AND CAST(q.value AS REAL) > 0)
+        ORDER BY r.date DESC, (r.target = :target) DESC, (r.source = 'Frankfurter') DESC, r.fetchedAt DESC""")
+    fun latestForecastRates(target: String, sources: List<String>, day: String): Flow<List<Rate>>
     @Query("""SELECT r.* FROM rates r WHERE r.base = :base AND r.target IN (:targets) AND r.source != 'Manual'
         AND r.date = (SELECT max(q.date) FROM rates q
             WHERE q.base = r.base AND q.target = r.target AND q.date <= :day AND q.source != 'Manual')
@@ -176,8 +189,8 @@ interface LedgerDao {
 @Database(
     entities = [Budget::class, Account::class, Category::class, Entry::class, Rule::class, Rate::class, Member::class,
         Preferences::class, PendingChange::class, RemoteVersion::class, RateCheck::class, RateSyncRecord::class, ImportLink::class,
-        BankLearningReset::class, SyncCheckpoint::class, PlanningRecord::class, BalanceAdjustment::class],
-    version = 9,
+        BankLearningReset::class, SyncCheckpoint::class, PlanningRecord::class, BalanceAdjustment::class, PrivateGoalReservations::class],
+    version = 10,
     exportSchema = true
 )
 @TypeConverters(BankConversionConverter::class)
@@ -185,6 +198,12 @@ abstract class LedgerDatabase : RoomDatabase() {
     abstract fun ledger(): LedgerDao
 
     companion object {
+        val MIGRATION_9_10 = object : androidx.room.migration.Migration(9, 10) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS private_goal_reservations (budgetId TEXT NOT NULL, principal TEXT NOT NULL, amounts TEXT NOT NULL, PRIMARY KEY (budgetId), FOREIGN KEY (budgetId) REFERENCES budgets (id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+                db.execSQL("DELETE FROM remote_versions WHERE kind = 'snapshot'")
+            }
+        }
         val MIGRATION_8_9 = object : androidx.room.migration.Migration(8, 9) {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                 db.execSQL("CREATE TABLE IF NOT EXISTS balance_adjustments (id TEXT NOT NULL, budgetId TEXT NOT NULL, accountId TEXT NOT NULL, currency TEXT NOT NULL, amount TEXT NOT NULL, balanceBefore TEXT NOT NULL, date TEXT NOT NULL, effectiveAt INTEGER NOT NULL, zone TEXT NOT NULL, note TEXT NOT NULL, creator TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, deletedAt INTEGER, PRIMARY KEY (id), FOREIGN KEY (budgetId) REFERENCES budgets (id) ON UPDATE NO ACTION ON DELETE CASCADE, FOREIGN KEY (accountId) REFERENCES accounts (id) ON UPDATE NO ACTION ON DELETE NO ACTION DEFERRABLE INITIALLY DEFERRED)")

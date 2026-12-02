@@ -65,23 +65,80 @@ class Planning @Inject constructor(private val repo: LedgerRepository, private v
         write(budget, if (split) id() else id, PlanKind.LIMIT, replacement, budget.principal != null)
     }
 
-    suspend fun saveGoal(budgetId: String, id: String, item: SavingsGoal, shared: Boolean) = repo.db.withTransaction {
+    suspend fun saveGoal(budgetId: String, id: String, item: SavingsGoal, shared: Boolean, release: Boolean = false) = repo.db.withTransaction {
         val budget = repo.writable(budgetId)
         val currency = item.currency.validCurrency()
         item.targetDate?.let(LocalDate::parse)
         item.accountId?.let { checkAccount(budgetId, it) }
         val old = dao.plan(id)?.let { active(budget, id, PlanKind.GOAL) }
-        if (old != null && records(budget, PlanKind.CONTRIBUTION).any { it.read<GoalContribution>().goalId == id }) {
+        if (old != null && (records(budget, PlanKind.CONTRIBUTION).any { it.read<GoalContribution>().goalId == id } ||
+            records(budget, PlanKind.ALLOCATION).any { it.read<GoalAllocation>().goalId == id })) {
             require(old.shared == shared && old.read<SavingsGoal>().currency == currency) {
                 "Visibility and currency are fixed once a goal has contributions."
             }
         }
         write(budget, id, PlanKind.GOAL, item.copy(name = item.name.cleanName(), description = item.description.checkedNote(),
             amount = positive(item.amount, currency).storage()), shared)
+        if (release) releaseAllocations(budget, id)
     }
 
-    suspend fun suggestedContributionRate(from: String, to: String, day: LocalDate): String? =
-        if (from == to) "1" else rates.cached(from, to, day, allowOlder = true)?.value
+    suspend fun saveAllocation(budgetId: String, id: String, goalId: String, accountId: String, amount: String) =
+        repo.db.withTransaction {
+            val budget = repo.writable(budgetId)
+            val goal = active(budget, goalId, PlanKind.GOAL)
+            val previous = dao.plan(id)
+            require(previous == null || previous.visibleIn(budget) && previous.deletedAt == null)
+            require(dao.pending("planning", id)?.remoteVersion == null) { "Resolve the allocation conflict before editing." }
+            val old = previous?.takeIf { it.kind == PlanKind.ALLOCATION }?.read<GoalAllocation>()
+            val legacy = previous?.takeIf { it.kind == PlanKind.CONTRIBUTION }?.read<GoalContribution>()
+            require(previous == null || old?.goalId == goalId || legacy?.goalId == goalId && legacy.amount.decimal().signum() > 0)
+            val account = requireNotNull(dao.account(accountId)?.takeIf { it.budgetId == budgetId && it.deletedAt == null })
+            val value = positive(amount, account.currency)
+            val sameAllocation = old?.takeIf { it.accountId == accountId && it.currency == account.currency }
+            val reducing = sameAllocation != null && value <= sameAllocation.amount.decimal()
+            require(reducing || (!account.archived && goal.read<SavingsGoal>().status == GoalStatus.ACTIVE)) {
+                "Choose an active account and goal."
+            }
+            val plans = dao.planning(budgetId).filter { it.deletedAt == null && it.visibleIn(budget) }
+            val balances = dao.entries(budgetId) + dao.adjustments(budgetId).map(BalanceAdjustment::historyEntry)
+            val capacity = allocationCapacity(accountBalance(account, balances, allocationDay()), account.id,
+                plans.activeGoalAllocations().filter { it.second.currency == account.currency }.map { it.first.id to it.second },
+                dao.privateReservations(budgetId).forBudget(budget), id)
+            require(capacity.allows(value)) { "This allocation exceeds the available account funds." }
+            val item = GoalAllocation(goalId, accountId, account.currency, value.storage(), old?.legacy ?: legacy)
+            if (legacy != null) {
+                repo.store(budget, requireNotNull(previous).copy(kind = PlanKind.ALLOCATION,
+                    payload = ledgerJson.encodeToString(item), updatedAt = System.currentTimeMillis()))
+            } else {
+                write(budget, id, PlanKind.ALLOCATION, item, goal.shared)
+            }
+        }
+
+    suspend fun releaseGoalAllocations(budgetId: String, goalId: String) = repo.db.withTransaction {
+        val budget = repo.writable(budgetId)
+        active(budget, goalId, PlanKind.GOAL)
+        releaseAllocations(budget, goalId)
+    }
+
+    private suspend fun releaseAllocations(budget: Budget, goalId: String) {
+        records(budget, PlanKind.ALLOCATION).filter { it.read<GoalAllocation>().goalId == goalId }
+            .forEach { tombstone(budget, it) }
+    }
+
+    suspend fun migrateLocalAllocations(budgetId: String) = repo.db.withTransaction {
+        val budget = dao.budget(budgetId)?.takeIf { it.principal == null && it.deletedAt == null } ?: return@withTransaction
+        val plans = dao.planning(budget.id).filter { it.deletedAt == null }
+        val goals = plans.filter { it.kind == PlanKind.GOAL }.mapTo(hashSetOf(), PlanningRecord::id)
+        val accounts = dao.accounts(budget.id).filter { it.deletedAt == null }.associateBy(Account::id)
+        val legacy = plans.filter { it.kind == PlanKind.CONTRIBUTION }.map { it to it.read<GoalContribution>() }
+        val goalsWithWithdrawals = legacy.filter { it.second.amount.decimal().signum() < 0 }.mapTo(hashSetOf()) { it.second.goalId }
+        for ((record, item) in legacy) {
+            val account = accounts[item.accountId] ?: continue
+            if (item.goalId !in goals || item.goalId in goalsWithWithdrawals || item.currency != account.currency || item.amount.decimal().signum() <= 0) continue
+            val allocation = GoalAllocation(item.goalId, account.id, account.currency, item.amount, item)
+            dao.put(record.copy(kind = PlanKind.ALLOCATION, payload = ledgerJson.encodeToString(allocation)))
+        }
+    }
 
     suspend fun saveContribution(budgetId: String, id: String, goalId: String, amount: String, currency: String,
                                  rate: String, date: LocalDate, note: String, accountId: String?, entryId: String?) =
@@ -239,6 +296,7 @@ class Planning @Inject constructor(private val repo: LedgerRepository, private v
             require(balance.signum() >= 0) { "Record a replacement contribution before deleting this allocation." }
         }
         if (old.kind == PlanKind.GOAL) {
+            releaseAllocations(budget, id)
             records(budget, PlanKind.CONTRIBUTION).filter { it.read<GoalContribution>().goalId == id }
                 .sortedBy { it.read<GoalContribution>().goalAmount.decimal() }.forEach { tombstone(budget, it) }
         }
@@ -246,6 +304,8 @@ class Planning @Inject constructor(private val repo: LedgerRepository, private v
     }
 
     private suspend fun tombstone(budget: Budget, record: PlanningRecord) {
+        if (record.kind == PlanKind.ALLOCATION)
+            require(dao.pending("planning", record.id)?.remoteVersion == null) { "Resolve the allocation conflict before editing." }
         val now = System.currentTimeMillis()
         repo.store(budget, record.copy(updatedAt = now, deletedAt = now))
     }
@@ -298,3 +358,9 @@ class Planning @Inject constructor(private val repo: LedgerRepository, private v
 
 internal fun PlanningRecord.visibleIn(budget: Budget): Boolean =
     budgetId == budget.id && ((shared && budget.principal != null) || creator == budget.principal)
+
+internal fun List<PlanningRecord>.activeGoalAllocations(): List<Pair<PlanningRecord, GoalAllocation>> {
+    val activeGoals = filter { it.kind == PlanKind.GOAL && it.deletedAt == null }.mapTo(hashSetOf(), PlanningRecord::id)
+    return asSequence().filter { it.kind == PlanKind.ALLOCATION && it.deletedAt == null }
+        .map { it to it.read<GoalAllocation>() }.filter { it.second.goalId in activeGoals }.toList()
+}

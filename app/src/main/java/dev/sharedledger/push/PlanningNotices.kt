@@ -71,7 +71,13 @@ class PlanningNotices @Inject constructor(@ApplicationContext private val contex
         for (budget in repo.dao.localBudgets().filter { it.deletedAt == null && enabled(it.id) }) {
             val plans = repo.dao.planning(budget.id).filter { it.deletedAt == null && it.visibleIn(budget) }
             val entries = if (plans.any { it.kind == PlanKind.LIMIT }) repo.dao.entries(budget.id) else emptyList()
-            val contributions = plans.filter { it.kind == PlanKind.CONTRIBUTION }.map { it.read<GoalContribution>() }.groupBy { it.goalId }
+            val contributions = plans.mapNotNull {
+                when (it.kind) {
+                    PlanKind.CONTRIBUTION -> it.read<GoalContribution>()
+                    PlanKind.ALLOCATION -> it.read<GoalAllocation>().legacy
+                    else -> null
+                }
+            }.groupBy { it.goalId }
             for (record in plans) when (record.kind) {
                 PlanKind.LIMIT -> {
                     val limit = record.read<SpendingLimit>()

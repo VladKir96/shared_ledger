@@ -170,14 +170,14 @@ internal class ImportMerge(private val repo: LedgerRepository) {
         val planning = mutableListOf<PlanningRecord>()
         val mappedLimits = savedPlanning.values.filter { it.kind == PlanKind.LIMIT && it.deletedAt == null }
             .map { it.read<SpendingLimit>() }.toMutableList()
-        for (record in source.planning.sortedBy { if (it.kind in setOf(PlanKind.OCCURRENCE, PlanKind.CONTRIBUTION)) 1 else 0 }) {
+        for (record in source.planning.sortedBy { if (it.kind in PlanKind.children) 1 else 0 }) {
             val preferred = if (record.kind == PlanKind.OCCURRENCE) record.read<PaymentOccurrence>().let { item ->
                 planMap[item.paymentId]?.let { occurrenceId(it, LocalDate.parse(item.date)) }
             } else null
             val mapped = context.find("planning", record.id, savedPlanning, dao::plan, preferred)
             context.remember("planning", record.id, mapped.id, mapped.existing)
             if (mapped.existing != null) {
-                require(mapped.existing.kind == record.kind)
+                require(mapped.existing.matchesArchivedKind(record.kind))
                 if (mapped.existing.deletedAt == null) planMap[record.id] = mapped.id
                 continue
             }

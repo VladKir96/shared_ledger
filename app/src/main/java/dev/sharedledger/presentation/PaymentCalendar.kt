@@ -118,8 +118,9 @@ internal fun PaymentsScreen(state: LedgerState, vm: LedgerViewModel, focus: Pair
         }
     }
     val cashFlow = remember(visible) {
-        visible.map { CashFlowOccurrence(it.day, it.payment.type, it.payment.currency, it.payment.amount.decimal(), it.status) }
+        visible.map { CashFlowOccurrence(it.payment.type, it.payment.currency, it.payment.amount.decimal(), it.status) }
     }
+    val online = onlineRates(vm)
     fun navigateMonth(delta: Long) {
         month = month.plusMonths(delta)
         selected = month.atDay(1)
@@ -145,7 +146,7 @@ internal fun PaymentsScreen(state: LedgerState, vm: LedgerViewModel, focus: Pair
                 Modifier.fillMaxWidth()) { type = it }
             Select("Status", status, AgendaStatus.entries, { it.label() }, Modifier.fillMaxWidth()) { status = it }
         }
-        item(key = "cash-flow/${budget.id}") { PaymentSummary(cashFlow, budget.currency, vm.rates) }
+        item(key = "cash-flow/${budget.id}") { PaymentSummary(cashFlow, budget.currency, vm.rates, today, online) }
         if (calendar) item {
             val offset = from.dayOfWeek.value - 1
             Row(Modifier.fillMaxWidth()) {

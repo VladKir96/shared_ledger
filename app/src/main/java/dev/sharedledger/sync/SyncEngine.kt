@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -27,7 +28,8 @@ private data class RemoteRecord(val kind: String, val version: Long, val body: J
 
 @Serializable
 private data class Snapshot(val seq: Long, val records: List<RemoteRecord>, val members: List<Member>,
-                            val planning: List<RemoteRecord>? = null, val adjustments: List<RemoteRecord> = emptyList())
+                            val planning: List<RemoteRecord>? = null, val adjustments: List<RemoteRecord> = emptyList(),
+                            val privateGoalReservations: Map<String, String>? = null)
 
 @Serializable
 data class Invitation(val id: String, val role: Role, val expires: String, val used: Int, val revoked: Boolean)
@@ -117,7 +119,8 @@ class SyncEngine internal constructor(
     }
 
     private suspend fun pushPending(session: Session) {
-        val queue = scopedPending(session.userId)
+        val (allocations, ordinary) = scopedPending(session.userId).partition(PendingChange::isGoalAllocation)
+        val queue = ordinary + allocations.sortedBy { it.payload()?.string("updatedAt")?.toLongOrNull() ?: 0L }
         val outstanding = queue.associateBy { it.key }.toMutableMap()
         val splitImports = hashSetOf<String>()
         var index = 0
@@ -194,6 +197,10 @@ class SyncEngine internal constructor(
                     dao.removeAdjustment(current.recordId)
                     dao.put(current.copy(remoteVersion = 0, failure = null, principal = session.userId))
                 }
+                if (current.isGoalAllocation() && failure == SyncFailure.PERMISSION && current.baseVersion == 0L) {
+                    dao.removePlan(current.recordId)
+                    dao.put(current.copy(remoteVersion = 0, failure = null, principal = session.userId))
+                }
                 val stalePayment = current.kind == "entry" && current.payload()?.containsKey("paymentOccurrence") == true &&
                     error?.code == "22023" && error.message == "Invalid payment completion"
                 if ((error?.constraintName() == "planning_occurrence_closed" || stalePayment) && current.baseVersion == 0L) {
@@ -254,8 +261,10 @@ class SyncEngine internal constructor(
                 if (record != null) saveRemote(session, budget.role, record)
                 dao.removePending(sent.kind, sent.recordId)
             } else dao.put(current.copy(baseVersion = version, remoteVersion = null, remoteBody = null))
-        } else if (current.kind == "adjustment") {
-            if (record == null) dao.removeAdjustment(current.recordId) else saveRemote(session, budget.role, record)
+        } else if (current.kind == "adjustment" || current.isGoalAllocation()) {
+            if (record != null) saveRemote(session, budget.role, record)
+            else if (current.kind == "adjustment") dao.removeAdjustment(current.recordId)
+            else dao.removePlan(current.recordId)
             dao.put(current.copy(remoteVersion = version, remoteBody = remote?.toString(), failure = null))
         } else if (record != null && !current.deletesEntry() && (current.rateOnly || current.kind == "entry" && current.baseVersion == 0L &&
             record.body.string("ruleId") != null && record.body.string("deletedAt") == null && current.operationId == sent.operationId)) {
@@ -331,7 +340,8 @@ class SyncEngine internal constructor(
                     } else if (local.rateOnly && (local.baseVersion != remote.version || role == Role.VIEWER)) {
                         saveRemote(session, role, remote)
                         dao.removePending(local.kind, local.recordId)
-                    } else if (local.kind == "adjustment" && (local.remoteVersion != null || local.baseVersion != remote.version || role == Role.VIEWER)) {
+                    } else if ((local.kind == "adjustment" || local.isGoalAllocation()) &&
+                        (local.remoteVersion != null || local.baseVersion != remote.version || role == Role.VIEWER)) {
                         saveRemote(session, role, remote)
                         dao.put(local.copy(remoteVersion = remote.version, remoteBody = remote.body.toString(), failure = null))
                     } else if (local.baseVersion != remote.version) {
@@ -347,6 +357,9 @@ class SyncEngine internal constructor(
                     }
                 }
                 val localBudget = dao.budget(key.id) ?: return@withTransaction
+                snapshot.privateGoalReservations?.let {
+                    dao.put(PrivateGoalReservations(key.id, session.userId, ledgerJson.encodeToString(it)))
+                }
                 if (role == Role.VIEWER && previous?.role != Role.VIEWER) {
                     val synced = snapshot.adjustments.mapNotNullTo(hashSetOf()) { it.body.string("id") }
                     for (record in dao.adjustments(key.id)) {
@@ -394,12 +407,14 @@ class SyncEngine internal constructor(
             val version = current.remoteVersion ?: return@withTransaction
             if (keepLocal) {
                 require(current.kind != "adjustment") { "Review the conflicting adjustment before saving." }
+                require(!current.isGoalAllocation()) { "Resolve the allocation conflict before editing." }
                 if (current.kind in listOf("budget", "account", "category")) repo.writable(budget.id, true)
                 dao.put(current.copy(baseVersion = version, operationId = id(), remoteVersion = null, remoteBody = null, failure = null))
             } else {
                 val body = current.remoteBody?.let { ledgerJson.parseToJsonElement(it).jsonObject }
                 if (body != null) saveRemote(session, budget.role, RemoteRecord(change.kind, version, body))
                 else if (current.kind == "adjustment") dao.removeAdjustment(current.recordId)
+                else if (current.isGoalAllocation()) dao.removePlan(current.recordId)
                 else throw CloudError(409, "A server copy is unavailable. Retry synchronization.")
                 dao.removePending(change.kind, change.recordId)
             }
