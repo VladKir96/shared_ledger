@@ -32,11 +32,18 @@ class GitHubFixture(github.GitHubPublication):
         self.draft_visibility_delay = 0
 
     def api(self, endpoint, *args):
-        if "/releases?" in endpoint:
+        if endpoint == "graphql":
+            self.calls.append((endpoint, *args))
+            rows = self.releases
             if self.draft_visibility_delay and self.releases and self.releases[0]["draft"]:
                 self.draft_visibility_delay -= 1
-                return [[]]
-            return [self.releases]
+                rows = []
+            return [{"data": {"repository": {"releases": {"nodes": [
+                {"databaseId": row["id"], "tagName": row["tag_name"]} for row in rows
+            ]}}}}]
+        if "/releases/" in endpoint:
+            release_id = int(endpoint.split("/")[-1])
+            return next(row for row in self.releases if row["id"] == release_id)
         if "/commits/" in endpoint:
             return {"sha": "b" * 40}
         if endpoint.endswith("/git/refs"):
@@ -172,6 +179,15 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(len(self.client.releases), 1)
         self.public_check.assert_called_once()
 
+    def test_finds_a_draft_by_id_when_the_rest_list_omits_it(self):
+        release = {"id": 7, "tag_name": TAG, "draft": True, "assets": []}
+        self.client.releases.append(release)
+        self.assertIs(self.client.find_release(TAG), release)
+        discovery = next(call for call in self.client.calls if call[0] == "graphql")
+        self.assertIn("--paginate", discovery)
+        self.assertIn("--slurp", discovery)
+        self.assertIn("orderBy: {field: CREATED_AT, direction: DESC}", discovery[discovery.index("-f") + 1])
+
     def test_published_release_missing_manifest_is_repaired_without_clobber(self):
         self.client.fail_once = self.index.name
         with self.assertRaisesRegex(ReleaseError, "upload failure"):
@@ -205,7 +221,7 @@ class PublishTest(unittest.TestCase):
         self.client.refs["origin"] = "b" * 40
         with self.assertRaisesRegex(ReleaseError, "already exists"):
             self.publish()
-        self.client.releases = [{"tag_name": TAG}, {"tag_name": TAG}]
+        self.client.releases = [{"id": 1, "tag_name": TAG}, {"id": 2, "tag_name": TAG}]
         with self.assertRaisesRegex(ReleaseError, "Multiple GitHub"):
             self.client.find_release(TAG)
 

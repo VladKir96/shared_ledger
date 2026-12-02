@@ -14,6 +14,16 @@ from generate_update_manifest import REPO, ReleaseError, sha256
 
 COMMIT = re.compile(r"[0-9a-f]{40}")
 ORIGIN = re.compile(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/]+/[^/]+?)(?:\.git)?/?")
+RELEASE_IDS = """
+query($owner: String!, $name: String!, $endCursor: String) {
+  repository(owner: $owner, name: $name) {
+    releases(first: 100, after: $endCursor, orderBy: {field: CREATED_AT, direction: DESC}) {
+      nodes { databaseId tagName }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}
+"""
 
 
 def command(*args, cwd=None, env=None):
@@ -94,11 +104,23 @@ class GitHubPublication:
         return self.api(f"repos/{self.repo}/commits/{branch}")["sha"]
 
     def find_release(self, tag):
-        pages = self.api(f"repos/{self.repo}/releases?per_page=100", "--paginate", "--slurp")
-        matches = [row for page in pages for row in page if row["tag_name"] == tag]
+        owner, name = self.repo.split("/")
+        # The REST list can omit drafts. Discover IDs through GraphQL and fetch release and asset state by ID.
+        pages = self.api("graphql", "--paginate", "--slurp", "-f", f"query={RELEASE_IDS}",
+                         "-f", f"owner={owner}", "-f", f"name={name}")
+        matches = {row["databaseId"] for page in pages for row in page["data"]["repository"]["releases"]["nodes"]
+                   if row["tagName"] == tag}
         if len(matches) > 1:
             raise ReleaseError(f"Multiple GitHub drafts or releases already use {tag}.")
-        return matches[0] if matches else None
+        if not matches:
+            return None
+        release_id = matches.pop()
+        if type(release_id) is not int:
+            raise ReleaseError(f"GitHub did not provide a release ID for {tag}.")
+        release = self.api(f"repos/{self.repo}/releases/{release_id}")
+        if release["id"] != release_id or release["tag_name"] != tag:
+            raise ReleaseError(f"The GitHub release for {tag} changed during lookup.")
+        return release
 
     def confirm_draft(self, tag, marker):
         for delay in (0, 1, 2, 4, 8):
