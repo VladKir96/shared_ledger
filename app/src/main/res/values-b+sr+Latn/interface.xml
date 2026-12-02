@@ -344,7 +344,6 @@
     <string name="plan_delete_template">Obrisati šablon?</string>
     <string name="plan_description">Opis</string>
     <string name="plan_estimated_monthly_contribution">Preporučena mesečna uplata</string>
-    <string name="plan_estimated_net_cash_flow">Procenjeni neto novčani tok</string>
     <string name="plan_exchange_rate">Kurs</string>
     <string name="plan_expected_amount">Očekivani iznos</string>
     <string name="plan_expected_expenses">Očekivani troškovi</string>
@@ -384,6 +383,9 @@
     <string name="plan_payment_date">Datum plaćanja</string>
     <string name="plan_payment_details">Detalji plaćanja</string>
     <string name="plan_period_comparison">Poređenje perioda</string>
+    <string name="plan_currency_breakdown">Pregled po valutama</string>
+    <string name="plan_breakdown_net">Neto</string>
+    <string name="plan_incomplete_cash_flow">Zbirovi su nepotpuni jer nedostaju neki kursevi.</string>
     <string name="plan_planned_cash_flow">Planirani novčani tok</string>
     <string name="plan_planning">Planiranje</string>
     <string name="plan_previous_period">Prethodni period</string>

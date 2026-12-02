@@ -21,7 +21,6 @@ import dev.sharedledger.data.*
 import dev.sharedledger.domain.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.math.BigDecimal
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
@@ -58,8 +57,9 @@ internal fun PaymentsScreen(state: LedgerState, vm: LedgerViewModel, focus: Pair
     val plans = state.ledger.plans
     val rules = state.ledger.rules
     val ledgerEntries = state.ledger.entries
-    val agenda by produceState(emptyList<AgendaItem>(), month, plans, rules, ledgerEntries) {
-        value = withContext(Dispatchers.Default) {
+    val period = budget.id to month
+    val result by produceState(period to emptyList<AgendaItem>(), period, plans, rules, ledgerEntries) {
+        val rows = withContext(Dispatchers.Default) {
             val entries = ledgerEntries.filter { it.deletedAt == null }
             val byId = entries.associateBy(Entry::id)
             val recurring = entries.filter { it.ruleId != null }.associateBy { it.ruleId to it.date }
@@ -89,7 +89,9 @@ internal fun PaymentsScreen(state: LedgerState, vm: LedgerViewModel, focus: Pair
             }
             (scheduled + legacy).sortedWith(compareBy({ it.day }, { it.payment.name }))
         }
+        value = period to rows
     }
+    val agenda = if (result.first == period) result.second else emptyList()
     LaunchedEffect(focus, agenda) {
         if (focus != null) {
             month = YearMonth.from(focus.second)
@@ -100,15 +102,23 @@ internal fun PaymentsScreen(state: LedgerState, vm: LedgerViewModel, focus: Pair
             }
         }
     }
-    val visible = agenda.filter {
-        (assignee == null || assignee == "unassigned" && it.payment.assignee == null ||
-            assignee == "mine" && me != null && it.payment.assignee == me || it.payment.assignee == assignee) &&
-            (type == null || it.payment.type == type) && when (status) {
-                AgendaStatus.ALL -> true
-                AgendaStatus.UPCOMING -> it.status in listOf(PaymentStatus.UPCOMING, PaymentStatus.DUE)
-                AgendaStatus.OVERDUE -> it.status == PaymentStatus.OVERDUE
-                AgendaStatus.COMPLETED -> it.status == PaymentStatus.COMPLETED
-            }
+    val memberFilter = assignee
+    val typeFilter = type
+    val statusFilter = status
+    val visible = remember(agenda, memberFilter, typeFilter, statusFilter, me) {
+        agenda.filter {
+            (memberFilter == null || memberFilter == "unassigned" && it.payment.assignee == null ||
+                memberFilter == "mine" && me != null && it.payment.assignee == me || it.payment.assignee == memberFilter) &&
+                (typeFilter == null || it.payment.type == typeFilter) && when (statusFilter) {
+                    AgendaStatus.ALL -> true
+                    AgendaStatus.UPCOMING -> it.status in listOf(PaymentStatus.UPCOMING, PaymentStatus.DUE)
+                    AgendaStatus.OVERDUE -> it.status == PaymentStatus.OVERDUE
+                    AgendaStatus.COMPLETED -> it.status == PaymentStatus.COMPLETED
+                }
+        }
+    }
+    val cashFlow = remember(visible) {
+        visible.map { CashFlowOccurrence(it.day, it.payment.type, it.payment.currency, it.payment.amount.decimal(), it.status) }
     }
     fun navigateMonth(delta: Long) {
         month = month.plusMonths(delta)
@@ -135,7 +145,7 @@ internal fun PaymentsScreen(state: LedgerState, vm: LedgerViewModel, focus: Pair
                 Modifier.fillMaxWidth()) { type = it }
             Select("Status", status, AgendaStatus.entries, { it.label() }, Modifier.fillMaxWidth()) { status = it }
         }
-        item { PaymentSummary(visible, budget.currency, vm) }
+        item(key = "cash-flow/${budget.id}") { PaymentSummary(cashFlow, budget.currency, vm.rates) }
         if (calendar) item {
             val offset = from.dayOfWeek.value - 1
             Row(Modifier.fillMaxWidth()) {
@@ -271,43 +281,6 @@ internal fun PaymentsScreen(state: LedgerState, vm: LedgerViewModel, focus: Pair
                 vm.execute(finished = { deleting = null }) { vm.planning.deletePayment(budget.id, item.id, item.day, scope) }
             }) { Text(tr("Delete")) }
         }, dismissButton = { TextButton({ deleting = null }) { Text(tr("Cancel")) } })
-    }
-}
-
-@Composable
-private fun PaymentSummary(items: List<AgendaItem>, currency: String, vm: LedgerViewModel) {
-    val active = items.filter { it.status !in listOf(PaymentStatus.SKIPPED, PaymentStatus.CANCELLED) }
-    val estimate by produceState<Pair<BigDecimal, Boolean>?>(null, active, currency) {
-        val foreign = active.any { it.payment.currency != currency }
-        value = if (!foreign) null else withContext(Dispatchers.IO) {
-            var partial = false
-            val net = active.fold(BigDecimal.ZERO) { total, item ->
-                val payment = item.payment
-                val rate = vm.planning.suggestedContributionRate(payment.currency, currency, item.day)?.decimal()
-                if (rate == null) total.also { partial = true } else {
-                    val amount = payment.amount.decimal() * rate
-                    total + if (payment.type == EntryType.INCOME) amount else -amount
-                }
-            }
-            net to partial
-        }
-    }
-    Panel {
-        Text(tr("Planned cash flow"), style = MaterialTheme.typography.titleMedium)
-        active.groupBy { it.payment.currency }.forEach { (code, group) ->
-            fun sum(kind: EntryType) = group.filter { it.payment.type == kind }.fold(BigDecimal.ZERO) { total, item -> total + item.payment.amount.decimal() }
-            val income = sum(EntryType.INCOME)
-            val expenses = sum(EntryType.EXPENSE)
-            Text("${tr("Expected income")} · ${money(income, code)}")
-            Text("${tr("Expected expenses")} · ${money(expenses, code)}")
-            Text("${tr("Expected net cash flow")} · ${money(income - expenses, code)}")
-        }
-        estimate?.let { (net, partial) ->
-            Text("${tr("Estimated net cash flow")} · ≈ ${money(net, currency)}" +
-                if (partial) " · ${tr("Partial total")}" else "")
-        }
-        val done = active.count { it.status == PaymentStatus.COMPLETED }
-        Text("${tr("Completed")} · $done   ${tr("Remaining")} · ${active.size - done}   ${tr("Overdue")} · ${active.count { it.status == PaymentStatus.OVERDUE }}")
     }
 }
 

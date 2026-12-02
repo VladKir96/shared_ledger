@@ -346,7 +346,6 @@
     <string name="plan_delete_template">Удалить шаблон?</string>
     <string name="plan_description">Описание</string>
     <string name="plan_estimated_monthly_contribution">Рекомендуемый ежемесячный взнос</string>
-    <string name="plan_estimated_net_cash_flow">Прогноз чистого денежного потока</string>
     <string name="plan_exchange_rate">Обменный курс</string>
     <string name="plan_expected_amount">Ожидаемая сумма</string>
     <string name="plan_expected_expenses">Ожидаемые расходы</string>
@@ -386,6 +385,9 @@
     <string name="plan_payment_date">Дата платежа</string>
     <string name="plan_payment_details">Сведения о платеже</string>
     <string name="plan_period_comparison">Сравнение периодов</string>
+    <string name="plan_currency_breakdown">По валютам</string>
+    <string name="plan_breakdown_net">Сальдо</string>
+    <string name="plan_incomplete_cash_flow">Для некоторых платежей нет курса. Итоги неполные.</string>
     <string name="plan_planned_cash_flow">Планируемый денежный поток</string>
     <string name="plan_planning">Планы</string>
     <string name="plan_previous_period">Предыдущий период</string>

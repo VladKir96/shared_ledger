@@ -342,7 +342,6 @@
     <string name="plan_delete_template">Delete template?</string>
     <string name="plan_description">Description</string>
     <string name="plan_estimated_monthly_contribution">Estimated monthly contribution</string>
-    <string name="plan_estimated_net_cash_flow">Estimated net cash flow</string>
     <string name="plan_exchange_rate">Exchange rate</string>
     <string name="plan_expected_amount">Expected amount</string>
     <string name="plan_expected_expenses">Expected expenses</string>
@@ -382,6 +381,9 @@
     <string name="plan_payment_date">Payment date</string>
     <string name="plan_payment_details">Payment details</string>
     <string name="plan_period_comparison">Period comparison</string>
+    <string name="plan_currency_breakdown">Currency breakdown</string>
+    <string name="plan_breakdown_net">Net</string>
+    <string name="plan_incomplete_cash_flow">Totals are incomplete because some exchange rates are unavailable.</string>
     <string name="plan_planned_cash_flow">Planned cash flow</string>
     <string name="plan_planning">Planning</string>
     <string name="plan_previous_period">Previous period</string>

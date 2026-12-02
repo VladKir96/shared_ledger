@@ -38,8 +38,15 @@ class Rates @Inject constructor(private val db: LedgerDatabase, private val prov
     val providerNames get() = providers.map(RateProvider::name)
 
     fun observe(base: String, targets: Set<String>, day: LocalDate, allowOlder: Boolean, includeManual: Boolean = true) =
-        dao.observeRateWindow(base, targets.toList(), day.minusDays(RATE_LOOKBACK).toString(), day.toString())
+        observeWindow(base, targets, day)
             .map { targets.associateWith { target -> cached(base, target, day, allowOlder, includeManual) } }
+
+    internal fun observeInto(target: String, sources: Set<String>, day: LocalDate) =
+        observeWindow(target, sources, day)
+            .map { sources.associateWith { base -> cached(base, target, day, allowOlder = true) } }
+
+    private fun observeWindow(currency: String, counterparts: Set<String>, day: LocalDate) =
+        dao.observeRateWindow(currency, counterparts.toList(), day.minusDays(RATE_LOOKBACK).toString(), day.toString())
 
     suspend fun cached(base: String, target: String, day: LocalDate, allowOlder: Boolean = false,
                        includeManual: Boolean = true): RateQuote? {

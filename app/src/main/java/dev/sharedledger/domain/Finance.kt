@@ -44,11 +44,14 @@ object LedgerFormats {
     @Volatile var locale: Locale = Locale.getDefault()
 }
 
-fun money(amount: BigDecimal, code: String, locale: Locale = LedgerFormats.locale): String {
+fun money(amount: BigDecimal, code: String, locale: Locale = LedgerFormats.locale): String =
+    "${moneyNumber(amount, code, locale)} $code"
+
+internal fun moneyNumber(amount: BigDecimal, code: String, locale: Locale = LedgerFormats.locale): String {
     val formatter = NumberFormat.getNumberInstance(locale)
     formatter.minimumFractionDigits = currencyScale(code)
     formatter.maximumFractionDigits = currencyScale(code)
-    return "${formatter.format(amount)} $code"
+    return formatter.format(amount)
 }
 
 enum class PeriodMode { DAY, WEEK, MONTH, THREE_MONTHS, SIX_MONTHS, YEAR, ALL, CUSTOM, SPECIFIC }

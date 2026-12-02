@@ -103,7 +103,6 @@ private val labels = mapOf(
     "Delete template?" to R.string.plan_delete_template,
     "Description" to R.string.plan_description,
     "Estimated monthly contribution" to R.string.plan_estimated_monthly_contribution,
-    "Estimated net cash flow" to R.string.plan_estimated_net_cash_flow,
     "Exchange rate" to R.string.plan_exchange_rate,
     "Expected amount" to R.string.plan_expected_amount,
     "Expected expenses" to R.string.plan_expected_expenses,
