@@ -1,6 +1,7 @@
 package dev.sharedledger.domain
 
 import dev.sharedledger.data.Account
+import dev.sharedledger.data.BalanceAdjustment
 import dev.sharedledger.data.Entry
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -25,7 +26,7 @@ fun totals(entries: List<Entry>, currency: String): Totals {
     val income = DirectionAccumulator()
     val expenses = DirectionAccumulator()
     entries.forEach { entry ->
-        if (entry.deletedAt != null || entry.type == EntryType.TRANSFER) return@forEach
+        if (entry.deletedAt != null || !entry.type.isCashFlow) return@forEach
         (if (entry.type == EntryType.INCOME) income else expenses).add(entry, currency)
     }
     return Totals(income.summary(), expenses.summary())
@@ -58,7 +59,7 @@ fun transactionGroups(entries: List<Entry>, currency: String, key: (Entry) -> St
         val totals = totals(rows, currency)
         // Transfer-only groups can show what was sent, without counting either leg as budget activity.
         val transfers = if (totals.incoming.count == 0 && totals.outgoing.count == 0) {
-            rows.groupingBy(Entry::currency).fold(BigDecimal.ZERO) { amount, entry -> amount + entry.amount.decimal() }
+            rows.filter { it.type == EntryType.TRANSFER }.groupingBy(Entry::currency).fold(BigDecimal.ZERO) { amount, entry -> amount + entry.amount.decimal() }
         } else emptyMap()
         TransactionGroup(group, rows, totals, transfers)
     }
@@ -77,9 +78,29 @@ fun accountBalance(account: Account, entries: List<Entry>, through: LocalDate? =
     return Balance(value, pending)
 }
 
+internal data class AdjustmentBalance(val value: BigDecimal, val dayEnd: BigDecimal, val pending: Int)
+
+internal fun balanceForAdjustment(
+    account: Account, entries: List<Entry>, adjustments: List<BalanceAdjustment>,
+    date: LocalDate, effectiveAt: Long, excluding: String?
+): AdjustmentBalance {
+    // Date-only transactions use their booked day and precede timed corrections on that day.
+    val baseline = accountBalance(account, entries, date)
+    val day = date.toString()
+    var value = baseline.value
+    var dayEnd = value
+    adjustments.forEach {
+        if (it.accountId != account.id || it.deletedAt != null || it.id == excluding || it.date > day) return@forEach
+        val delta = it.amount.decimal()
+        dayEnd += delta
+        if (it.date < day || it.effectiveAt <= effectiveAt) value += delta
+    }
+    return AdjustmentBalance(value, dayEnd, baseline.pending)
+}
+
 internal fun accountMovement(accountId: String, entry: Entry): Balance? {
     val value = when (accountId) {
-        entry.accountId -> entry.accountAmount?.decimal()?.let { if (entry.type == EntryType.INCOME) it else it.negate() }
+        entry.accountId -> entry.accountAmount?.decimal()?.let { if (entry.type == EntryType.INCOME || entry.type == EntryType.BALANCE_ADJUSTMENT) it else it.negate() }
         entry.destinationId -> entry.destinationAmount?.decimal()
         else -> return null
     }
@@ -96,7 +117,8 @@ fun filterEntries(entries: List<Entry>, span: DateSpan, filters: Filters, catego
     val lower = span.from?.toString()
     val upper = span.to?.toString()
     val matching = entries.filter { entry ->
-        val amount = entry.budgetAmount?.takeIf { entry.budgetCurrency == budgetCurrency }?.decimal()
+        val amount = if (entry.type == EntryType.BALANCE_ADJUSTMENT && entry.currency == budgetCurrency)
+            entry.amount.decimal().abs() else entry.budgetAmount?.takeIf { entry.budgetCurrency == budgetCurrency }?.decimal()
         entry.deletedAt == null && (lower == null || entry.date >= lower) && (upper == null || entry.date <= upper) &&
             (filters.category == null || filters.category == entry.categoryId) &&
             (filters.account == null || filters.account == entry.accountId || filters.account == entry.destinationId) &&

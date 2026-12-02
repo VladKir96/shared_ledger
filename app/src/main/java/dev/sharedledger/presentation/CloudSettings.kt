@@ -203,6 +203,8 @@ fun CloudSettings(state: LedgerState, vm: LedgerViewModel, onBudgetJoined: () ->
             items(conflicts, key = { "${it.kind}-${it.recordId}" }) { change ->
                 Panel(Modifier.fillMaxWidth()) {
                     Text("${state.budgets.find { it.id == change.budgetId }?.name} · ${change.kind.replaceFirstChar { it.titlecase() }}")
+                    if (change.kind == "adjustment")
+                        Text(tr("Open Accounts to review the adjustment against the latest balance."))
                     TextButton({ conflict = change }) { Text(tr("Compare changes")) }
                 }
             }
@@ -261,9 +263,9 @@ fun CloudSettings(state: LedgerState, vm: LedgerViewModel, onBudgetJoined: () ->
                 }
             }, confirmButton = {
                 TextButton({ vm.execute("Conflict resolved", { conflict = null }) { vm.sync.resolve(change, false) } },
-                    enabled = change.remoteBody != null) { Text(tr("Use server version")) }
+                    enabled = change.remoteBody != null || change.kind == "adjustment") { Text(tr("Use server version")) }
             }, dismissButton = {
-                if (role == Role.OWNER || role == Role.EDITOR && change.kind in listOf("entry", "rule"))
+                if (change.kind != "adjustment" && (role == Role.OWNER || role == Role.EDITOR && change.kind in listOf("entry", "rule")))
                     TextButton({ vm.execute("Change queued", { conflict = null }) { vm.sync.resolve(change, true); vm.sync.synchronize() } }) { Text(tr("Keep mine")) }
             })
     }

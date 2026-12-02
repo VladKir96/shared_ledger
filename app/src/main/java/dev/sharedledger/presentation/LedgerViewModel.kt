@@ -29,7 +29,8 @@ import dev.sharedledger.updates.AppUpdates
 data class LedgerState(
     val budgets: List<Budget> = emptyList(), val budget: Budget? = null, val ledger: Ledger = Ledger(),
     val preferences: Preferences = Preferences(), val period: Period = Period(), val filters: Filters = Filters(),
-    val entries: List<Entry> = emptyList(), val comparison: List<Entry> = emptyList(), val totals: Totals = Totals()
+    val entries: List<Entry> = emptyList(), val comparison: List<Entry> = emptyList(), val totals: Totals = Totals(),
+    val historyEntries: List<Entry> = entries
 )
 
 data class PushRequest(val event: String, val complete: Boolean, val local: Boolean)
@@ -73,8 +74,9 @@ class LedgerViewModel @Inject constructor(val repository: LedgerRepository, val 
         val names = data.categories.associate { it.id to it.name }
         val matching = filterEntries(data.entries, range.span, filter, names, currency)
         val previous = if (range.mode == PeriodMode.ALL) emptyList() else filterEntries(data.entries, range.shift(-1).span, filter, names, currency)
+        val history = if (data.adjustments.isEmpty()) matching else filterEntries(data.accountEntries, range.span, filter, names, currency)
         LedgerState(budgets.filter { it.principal == null || it.principal == principal },
-            visible, data, prefs, range, filter, matching, previous, totals(matching, currency))
+            visible, data, prefs, range, filter, matching, previous, totals(matching, currency), history)
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, LedgerState())
 
     init { execute { repository.initialize() } }

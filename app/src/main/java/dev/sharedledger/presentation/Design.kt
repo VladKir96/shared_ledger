@@ -109,6 +109,7 @@ fun iconFor(key: String): ImageVector = when (key) {
     "bank" -> Icons.Outlined.AccountBalance
     "card" -> Icons.Outlined.CreditCard
     "transfer" -> Icons.Outlined.SwapHoriz
+    "adjustment" -> Icons.Outlined.Tune
     "wallet" -> Icons.Outlined.AccountBalanceWallet
     else -> Icons.Outlined.MoreHoriz
 }

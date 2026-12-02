@@ -282,7 +282,7 @@ class Planning @Inject constructor(private val repo: LedgerRepository, private v
         }
 
     private suspend fun checkCategory(budget: String, id: String, type: EntryType) {
-        require(type != EntryType.TRANSFER)
+        require(type.isCashFlow)
         require(dao.category(id)?.let { it.budgetId == budget && it.type == type && !it.archived && it.deletedAt == null } == true) {
             "Choose an active category."
         }

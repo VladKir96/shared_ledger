@@ -5,6 +5,18 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface LedgerDao {
+    @Query("SELECT * FROM balance_adjustments WHERE budgetId = :budget")
+    fun adjustmentsFlow(budget: String): Flow<List<BalanceAdjustment>>
+    @Query("SELECT * FROM balance_adjustments WHERE budgetId = :budget")
+    suspend fun adjustments(budget: String): List<BalanceAdjustment>
+    @Query("SELECT * FROM balance_adjustments WHERE id = :id")
+    suspend fun adjustment(id: String): BalanceAdjustment?
+    @Query("DELETE FROM balance_adjustments WHERE id = :id")
+    suspend fun removeAdjustment(id: String)
+    @Upsert suspend fun put(value: BalanceAdjustment)
+    @Query("SELECT * FROM outbox WHERE budgetId = :budget AND principal = :principal AND kind = 'adjustment' AND remoteVersion IS NOT NULL")
+    fun adjustmentConflicts(budget: String, principal: String?): Flow<List<PendingChange>>
+
     @Query("SELECT * FROM planning_records WHERE budgetId = :budget ORDER BY createdAt, id")
     fun planningFlow(budget: String): Flow<List<PlanningRecord>>
     @Query("SELECT * FROM planning_records WHERE budgetId = :budget ORDER BY createdAt, id")
@@ -113,7 +125,7 @@ interface LedgerDao {
     suspend fun membersOnce(budget: String): List<Member>
     @Query("SELECT * FROM members WHERE budgetId = :budget AND userId = :user AND active")
     suspend fun member(budget: String, user: String): Member?
-    @Query("SELECT * FROM outbox ORDER BY budgetId, CASE kind WHEN 'budget' THEN 0 WHEN 'account' THEN 1 WHEN 'category' THEN 2 WHEN 'rule' THEN 3 ELSE 4 END, recordId")
+    @Query("SELECT * FROM outbox ORDER BY budgetId, CASE kind WHEN 'budget' THEN 0 WHEN 'account' THEN 1 WHEN 'category' THEN 2 WHEN 'rule' THEN 3 WHEN 'adjustment' THEN 5 ELSE 4 END, CASE WHEN kind = 'adjustment' THEN rowid ELSE 0 END, recordId")
     suspend fun pending(): List<PendingChange>
     @Query("SELECT * FROM outbox")
     fun pendingFlow(): Flow<List<PendingChange>>
@@ -164,8 +176,8 @@ interface LedgerDao {
 @Database(
     entities = [Budget::class, Account::class, Category::class, Entry::class, Rule::class, Rate::class, Member::class,
         Preferences::class, PendingChange::class, RemoteVersion::class, RateCheck::class, RateSyncRecord::class, ImportLink::class,
-        BankLearningReset::class, SyncCheckpoint::class, PlanningRecord::class],
-    version = 8,
+        BankLearningReset::class, SyncCheckpoint::class, PlanningRecord::class, BalanceAdjustment::class],
+    version = 9,
     exportSchema = true
 )
 @TypeConverters(BankConversionConverter::class)
@@ -173,6 +185,15 @@ abstract class LedgerDatabase : RoomDatabase() {
     abstract fun ledger(): LedgerDao
 
     companion object {
+        val MIGRATION_8_9 = object : androidx.room.migration.Migration(8, 9) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS balance_adjustments (id TEXT NOT NULL, budgetId TEXT NOT NULL, accountId TEXT NOT NULL, currency TEXT NOT NULL, amount TEXT NOT NULL, balanceBefore TEXT NOT NULL, date TEXT NOT NULL, effectiveAt INTEGER NOT NULL, zone TEXT NOT NULL, note TEXT NOT NULL, creator TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, deletedAt INTEGER, PRIMARY KEY (id), FOREIGN KEY (budgetId) REFERENCES budgets (id) ON UPDATE NO ACTION ON DELETE CASCADE, FOREIGN KEY (accountId) REFERENCES accounts (id) ON UPDATE NO ACTION ON DELETE NO ACTION DEFERRABLE INITIALLY DEFERRED)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_balance_adjustments_budgetId_date ON balance_adjustments (budgetId, date)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_balance_adjustments_accountId ON balance_adjustments (accountId)")
+                db.execSQL("DELETE FROM remote_versions WHERE kind = 'snapshot'")
+            }
+        }
+
         val MIGRATION_7_8 = object : androidx.room.migration.Migration(7, 8) {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                 db.execSQL("CREATE TABLE IF NOT EXISTS planning_records (id TEXT NOT NULL, budgetId TEXT NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL, creator TEXT, shared INTEGER NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, deletedAt INTEGER, PRIMARY KEY (id), FOREIGN KEY (budgetId) REFERENCES budgets (id) ON UPDATE NO ACTION ON DELETE CASCADE)")

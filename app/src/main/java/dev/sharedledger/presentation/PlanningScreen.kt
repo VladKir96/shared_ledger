@@ -201,7 +201,7 @@ private fun GoalsScreen(state: LedgerState, vm: LedgerViewModel) {
                 }
                 item.accountId?.let { id ->
                     val account = state.ledger.accounts.find { it.id == id }
-                    if (account != null) GoalAllocation(account, goals, contributions, state.ledger.entries)
+                    if (account != null) GoalAllocation(account, goals, contributions, state.ledger.accountEntries)
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton({ detail = record.id }) { Text(tr("Contribution history")) }

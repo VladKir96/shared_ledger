@@ -27,7 +27,7 @@ private data class RemoteRecord(val kind: String, val version: Long, val body: J
 
 @Serializable
 private data class Snapshot(val seq: Long, val records: List<RemoteRecord>, val members: List<Member>,
-                            val planning: List<RemoteRecord>? = null)
+                            val planning: List<RemoteRecord>? = null, val adjustments: List<RemoteRecord> = emptyList())
 
 @Serializable
 data class Invitation(val id: String, val role: Role, val expires: String, val used: Int, val revoked: Boolean)
@@ -190,6 +190,10 @@ class SyncEngine internal constructor(
             val current = dao.pending(sent.kind, sent.recordId)
             if (current?.operationId == sent.operationId) {
                 dao.put(current.copy(failure = failure.name, principal = session.userId))
+                if (current.kind == "adjustment" && failure == SyncFailure.PERMISSION && current.baseVersion == 0L) {
+                    dao.removeAdjustment(current.recordId)
+                    dao.put(current.copy(remoteVersion = 0, failure = null, principal = session.userId))
+                }
                 val stalePayment = current.kind == "entry" && current.payload()?.containsKey("paymentOccurrence") == true &&
                     error?.code == "22023" && error.message == "Invalid payment completion"
                 if ((error?.constraintName() == "planning_occurrence_closed" || stalePayment) && current.baseVersion == 0L) {
@@ -250,6 +254,9 @@ class SyncEngine internal constructor(
                 if (record != null) saveRemote(session, budget.role, record)
                 dao.removePending(sent.kind, sent.recordId)
             } else dao.put(current.copy(baseVersion = version, remoteVersion = null, remoteBody = null))
+        } else if (current.kind == "adjustment") {
+            if (record == null) dao.removeAdjustment(current.recordId) else saveRemote(session, budget.role, record)
+            dao.put(current.copy(remoteVersion = version, remoteBody = remote?.toString(), failure = null))
         } else if (record != null && !current.deletesEntry() && (current.rateOnly || current.kind == "entry" && current.baseVersion == 0L &&
             record.body.string("ruleId") != null && record.body.string("deletedAt") == null && current.operationId == sent.operationId)) {
             saveRemote(session, budget.role, record)
@@ -309,7 +316,7 @@ class SyncEngine internal constructor(
                         }
                     }
                 }
-                for (remote in snapshot.records + planning.orEmpty()) {
+                for (remote in snapshot.records + planning.orEmpty() + snapshot.adjustments) {
                     val recordId = remote.body.string("id") ?: error("Missing id")
                     val local = dao.pending(remote.kind, recordId)?.takeIf { it.principal == null || it.principal == session.userId }
                     if (local == null) saveRemote(session, role, remote)
@@ -324,6 +331,9 @@ class SyncEngine internal constructor(
                     } else if (local.rateOnly && (local.baseVersion != remote.version || role == Role.VIEWER)) {
                         saveRemote(session, role, remote)
                         dao.removePending(local.kind, local.recordId)
+                    } else if (local.kind == "adjustment" && (local.remoteVersion != null || local.baseVersion != remote.version || role == Role.VIEWER)) {
+                        saveRemote(session, role, remote)
+                        dao.put(local.copy(remoteVersion = remote.version, remoteBody = remote.body.toString(), failure = null))
                     } else if (local.baseVersion != remote.version) {
                         if (remote.kind == "entry" && local.baseVersion == 0L &&
                             remote.body.string("ruleId") != null &&
@@ -337,6 +347,17 @@ class SyncEngine internal constructor(
                     }
                 }
                 val localBudget = dao.budget(key.id) ?: return@withTransaction
+                if (role == Role.VIEWER && previous?.role != Role.VIEWER) {
+                    val synced = snapshot.adjustments.mapNotNullTo(hashSetOf()) { it.body.string("id") }
+                    for (record in dao.adjustments(key.id)) {
+                        val draft = dao.pending("adjustment", record.id)
+                        if (record.id !in synced && draft?.baseVersion == 0L &&
+                            (draft.principal == null || draft.principal == session.userId)) {
+                            dao.removeAdjustment(record.id)
+                            dao.put(draft.copy(remoteVersion = 0, failure = null))
+                        }
+                    }
+                }
                 if (localBudget.role != role) dao.put(localBudget.copy(role = role))
                 dao.removeMembers(key.id)
                 snapshot.members.forEach { dao.put(it) }
@@ -355,6 +376,7 @@ class SyncEngine internal constructor(
             "category" -> dao.put(ledgerJson.decodeFromJsonElement<Category>(remote.body))
             "entry" -> dao.put(ledgerJson.decodeFromJsonElement<Entry>(remote.body))
             "rule" -> dao.put(ledgerJson.decodeFromJsonElement<Rule>(remote.body))
+            "adjustment" -> dao.put(ledgerJson.decodeFromJsonElement<BalanceAdjustment>(remote.body))
             "planning" -> dao.put(ledgerJson.decodeFromJsonElement<PlanningRecord>(remote.body))
             else -> error("Unknown remote kind")
         }
@@ -368,14 +390,17 @@ class SyncEngine internal constructor(
                 ?: dao.budget(change.budgetId)?.takeIf { it.principal == session.userId }
                 ?: throw CloudError(403, "The budget is no longer available.")
             val current = dao.pending(change.kind, change.recordId) ?: return@withTransaction
+            require(current.principal == null || current.principal == session.userId)
             val version = current.remoteVersion ?: return@withTransaction
             if (keepLocal) {
+                require(current.kind != "adjustment") { "Review the conflicting adjustment before saving." }
                 if (current.kind in listOf("budget", "account", "category")) repo.writable(budget.id, true)
                 dao.put(current.copy(baseVersion = version, operationId = id(), remoteVersion = null, remoteBody = null, failure = null))
             } else {
                 val body = current.remoteBody?.let { ledgerJson.parseToJsonElement(it).jsonObject }
-                    ?: throw CloudError(409, "A server copy is unavailable. Retry synchronization.")
-                saveRemote(session, budget.role, RemoteRecord(change.kind, version, body))
+                if (body != null) saveRemote(session, budget.role, RemoteRecord(change.kind, version, body))
+                else if (current.kind == "adjustment") dao.removeAdjustment(current.recordId)
+                else throw CloudError(409, "A server copy is unavailable. Retry synchronization.")
                 dao.removePending(change.kind, change.recordId)
             }
         }

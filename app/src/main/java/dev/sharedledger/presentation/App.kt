@@ -236,6 +236,8 @@ fun LedgerApp(vm: LedgerViewModel, link: android.net.Uri? = null, clearLink: () 
                 source.categoryId.orEmpty(), source.accountId, source.currency, source.amount, source.note
             )) { templateEntry = null }
         }
+        val adjustment = if (authState == null) state.ledger.adjustments.find { it.id == entryDetails } else null
+        if (adjustment != null) BalanceAdjustmentDetails(state, vm, adjustment) { entryDetails = null }
         if (item != null) AlertDialog(
             onDismissRequest = { entryDetails = null },
             title = { Text(state.ledger.categories.find { it.id == item.categoryId }?.name ?: "Transfer") },

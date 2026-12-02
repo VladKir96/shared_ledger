@@ -23,6 +23,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.math.BigDecimal
 import java.time.LocalDate
+import java.time.ZoneOffset
 
 @RunWith(AndroidJUnit4::class)
 class DeletionSyncTest {
@@ -149,6 +150,50 @@ class DeletionSyncTest {
         }
     }
 
+    @Test fun twoClientsCanReviewAnOfflineBalanceConflictAndSyncTheCorrectionAndDeletion() = runBlocking {
+        val server = Server()
+        val effective = DAY.atTime(12, 0).atZone(ZoneOffset.UTC)
+        fun client(user: String) = Client(server, user, Room.inMemoryDatabaseBuilder(context, LedgerDatabase::class.java).build())
+        client(OWNER).use { owner ->
+            client(EDITOR).use { editor ->
+                assertTrue(owner.sync.synchronize())
+                assertTrue(editor.sync.synchronize())
+                server.offline.add(EDITOR)
+                editor.repo.saveBalanceAdjustment(BUDGET, ACCOUNT, effective, "30".decimal(), "21.5".decimal(), "21.5".decimal(), "Register")
+                val draft = editor.dao.adjustments(BUDGET).single()
+                assertFalse(editor.sync.synchronize())
+                assertEquals("30", editor.adjustedBalance())
+
+                owner.repo.saveBalanceAdjustment(BUDGET, ACCOUNT, effective, "25".decimal(), "21.5".decimal(), "21.5".decimal(), "Statement")
+                assertTrue(owner.sync.synchronize())
+                server.offline.clear()
+                assertTrue(editor.sync.synchronize())
+                assertEquals("25", editor.adjustedBalance())
+                val conflict = checkNotNull(editor.dao.pending("adjustment", draft.id))
+                assertEquals(0L, conflict.remoteVersion)
+                assertNull(editor.dao.adjustment(draft.id))
+
+                editor.repo.saveBalanceAdjustment(BUDGET, ACCOUNT, effective, "30".decimal(), "25".decimal(), "25".decimal(),
+                    draft.note, draft.id, conflict.operationId)
+                assertTrue(editor.sync.synchronize())
+                assertTrue(editor.sync.synchronize())
+                assertTrue(owner.sync.synchronize())
+                assertEquals("30", owner.adjustedBalance())
+                assertEquals(2, server.writes.getValue(draft.id).size)
+                val saved = checkNotNull(owner.dao.adjustment(draft.id))
+                assertEquals(EDITOR, saved.creator)
+                assertEquals("5", saved.amount)
+                assertEquals("2500", owner.totals().expenses.storage())
+
+                owner.repo.deleteBalanceAdjustment(saved)
+                assertTrue(owner.sync.synchronize())
+                assertTrue(editor.sync.synchronize())
+                assertEquals("25", editor.adjustedBalance())
+                assertNotNull(editor.dao.adjustment(saved.id)?.deletedAt)
+            }
+        }
+    }
+
     @Test fun migrationScopesPreviouslyQueuedDeletionsWithoutChangingTheirPayload() {
         val body = """{"deletedAt":1795220000000,"accountAmount":"21.50"}"""
         val name = "outbox-upgrade"
@@ -190,6 +235,8 @@ class DeletionSyncTest {
         val sync = SyncEngine(api, auth, repo) { }
 
         suspend fun usdBalance(): BigDecimal = accountBalance(checkNotNull(dao.account(ACCOUNT)), dao.entries(BUDGET)).value
+        suspend fun adjustedBalance(): String =
+            accountBalance(checkNotNull(dao.account(ACCOUNT)), repo.observe(BUDGET).first().accountEntries).value.storage()
         suspend fun totals(): Totals = totals(dao.entries(BUDGET), "RSD")
         suspend fun groups() = transactionGroups(dao.entriesFlow(BUDGET).first(), "RSD", Entry::date)
         suspend fun expenseSlices() = slices(dao.entriesFlow(BUDGET).first(), "RSD", EntryType.EXPENSE, dao.categories(BUDGET))
@@ -239,7 +286,10 @@ class DeletionSyncTest {
                     })
                 })
                 "ledger_snapshot" -> reply(request, buildJsonObject {
-                    put("seq", sequence); put("records", JsonArray(rows.values.map(ServerRow::envelope))); put("members", members)
+                    put("seq", sequence)
+                    put("records", JsonArray(rows.values.filter { it.kind != "adjustment" }.map(ServerRow::envelope)))
+                    put("adjustments", JsonArray(rows.values.filter { it.kind == "adjustment" }.map(ServerRow::envelope)))
+                    put("members", members)
                 })
                 "ledger_apply" -> apply(request)
                 else -> error("Unexpected RPC")
@@ -259,11 +309,29 @@ class DeletionSyncTest {
             }, 400)
             val old = rows[id]
             val deletes = body.string("deletedAt") != null
+            val kind = args.string("p_kind")!!
+            if (kind == "adjustment" && !deletes) {
+                val ordinary = rows.values.filter { it.kind == "entry" && it.body.string("deletedAt") == null }
+                    .map { ledgerJson.decodeFromJsonElement<Entry>(it.body) }
+                val adjustments = rows.values.filter { it.kind == "adjustment" }
+                    .map { ledgerJson.decodeFromJsonElement<BalanceAdjustment>(it.body) }
+                val account = ledgerJson.decodeFromJsonElement<Account>(rows.getValue(ACCOUNT).body)
+                val expected = balanceForAdjustment(account, ordinary, adjustments, LocalDate.parse(body.string("date")!!),
+                    body.getValue("effectiveAt").jsonPrimitive.long, id)
+                if (expected.value.compareTo(body.string("balanceBefore")!!.decimal()) != 0 ||
+                    expected.dayEnd.compareTo(body.string("expectedDayEnd")!!.decimal()) != 0) {
+                    return reply(request, buildJsonObject {
+                        put("status", "conflict")
+                        put("version", old?.version ?: 0)
+                        put("body", old?.body ?: JsonNull)
+                    })
+                }
+            }
             val conflict = old != null && !deletes && (old.body.string("deletedAt") != null ||
                 old.version != args.getValue("p_base").jsonPrimitive.long)
             val changed = if (conflict) checkNotNull(old) else {
                 val saved = if (deletes) JsonObject(checkNotNull(old).body + body) else body
-                ServerRow(args.string("p_kind")!!, saved, (old?.version ?: 0) + 1, args.string("p_operation")).also {
+                ServerRow(kind, saved, (old?.version ?: 0) + 1, args.string("p_operation")).also {
                     sequence++
                     rows[id] = it
                 }

@@ -81,7 +81,7 @@ internal fun BudgetArchive.validatePlanning() {
                 if (it.name.isNotBlank()) it.name.cleanName()
                 it.currency.validCurrency()
                 it.amount?.let { value -> amount(value, it.currency) }
-                require(it.type != EntryType.TRANSFER && it.note.length <= 2000)
+                require(it.type.isCashFlow && it.note.length <= 2000)
             }
             PlanKind.LIMIT -> record.read<SpendingLimit>().let {
                 amount(it.amount, it.currency)
@@ -108,7 +108,7 @@ internal fun BudgetArchive.validatePlanning() {
                 (config.members + listOfNotNull(config.onlyUser)).forEach { id ->
                     require(UUID.fromString(id).toString() == id)
                 }
-                require(it.type != EntryType.TRANSFER && it.interval in 1..366 &&
+                require(it.type.isCashFlow && it.interval in 1..366 &&
                     (it.end == null || LocalDate.parse(it.end) >= LocalDate.parse(it.start)))
                 LocalDate.parse(it.start)
             }

@@ -138,12 +138,17 @@ fun EntryRow(entry: Entry, ledger: Ledger, budgetCurrency: String = entry.budget
     val dest = ledger.accounts.find { it.id == entry.destinationId }
     val payer = ledger.members.find { it.userId == entry.payer }?.name
     val isTransfer = entry.type == EntryType.TRANSFER
+    val isAdjustment = entry.type == EntryType.BALANCE_ADJUSTMENT
     val interaction = if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)
     Row(Modifier.fillMaxWidth().then(interaction).padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        CategoryMark(category?.icon ?: if (isTransfer) "transfer" else "more", category?.color ?: 0xFF719681)
+        CategoryMark(category?.icon ?: when {
+            isAdjustment -> "adjustment"
+            isTransfer -> "transfer"
+            else -> "more"
+        }, category?.color ?: 0xFF719681)
         Column(Modifier.weight(1f)) {
-            Text(category?.name ?: if (isTransfer) "Transfer" else "Uncategorized", fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(category?.name ?: tr(when { isAdjustment -> "Balance adjustment"; isTransfer -> "Transfer"; else -> "Uncategorized" }), fontWeight = FontWeight.SemiBold, maxLines = 1)
             val subtitle = listOfNotNull(account?.name, dest?.name, payer, entry.note.takeIf { it.isNotBlank() }).joinToString(" · ")
             Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -160,14 +165,17 @@ fun EntryRow(entry: Entry, ledger: Ledger, budgetCurrency: String = entry.budget
 
 @Composable
 fun TransactionAmountBlock(amounts: TransactionAmounts, type: EntryType, budget: String) {
-    val sign = when (type) { EntryType.EXPENSE -> "−"; EntryType.INCOME -> "+"; EntryType.TRANSFER -> "" }
+    val sign = when (type) { EntryType.EXPENSE -> "−"; EntryType.INCOME -> "+"; EntryType.TRANSFER -> ""; EntryType.BALANCE_ADJUSTMENT -> "" }
     val color = when (type) {
         EntryType.EXPENSE -> MaterialTheme.colorScheme.error
         EntryType.INCOME -> MaterialTheme.colorScheme.primary
-        EntryType.TRANSFER -> MaterialTheme.colorScheme.onSurface
+        EntryType.TRANSFER, EntryType.BALANCE_ADJUSTMENT -> MaterialTheme.colorScheme.onSurface
     }
     val primary = amounts.primary
-    Text(primary?.let { (if (it.approximate) "≈ " else "") + sign + money(it.value, it.currency) } ?: "$budget · Pending",
+    Text(primary?.let {
+        if (type == EntryType.BALANCE_ADJUSTMENT) adjustmentMoney(it.value, it.currency)
+        else (if (it.approximate) "≈ " else "") + sign + money(it.value, it.currency)
+    } ?: "$budget · Pending",
         color = color, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End)
     if (amounts.secondary.isNotEmpty()) {
         Text(amounts.secondary.joinToString(" · ") { (if (it.approximate) "≈ " else "") + sign + money(it.value, it.currency) },

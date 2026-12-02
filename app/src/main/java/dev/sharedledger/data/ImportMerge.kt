@@ -191,16 +191,26 @@ internal class ImportMerge(private val repo: LedgerRepository) {
             planMap[record.id] = mapped.id
             planning += adjusted
         }
+        val savedAdjustments = dao.adjustments(budget.id).associateBy(BalanceAdjustment::id)
+        val adjustments = source.adjustments.mapNotNull { adjustment ->
+            val mapped = context.find("adjustment", adjustment.id, savedAdjustments, dao::adjustment)
+            context.remember("adjustment", adjustment.id, mapped.id, mapped.existing)
+            if (mapped.existing != null) {
+                duplicates++
+                null
+            } else adjustment.copy(id = mapped.id, budgetId = budget.id,
+                accountId = accountMap.getValue(adjustment.accountId).id, creator = null)
+        }
         val accountDetails = accountMap.values.mapNotNull { it.existing }.map { "Reuse ${it.name} (${it.currency})" } +
             accounts.map { "Create ${it.name} (${it.currency})" }
         val categoryDetails = categoryMap.values.mapNotNull { it.existing }.map { "Reuse ${it.name} (${it.type.name.lowercase()})" } +
             categories.map { "Create ${it.name} (${it.type.name.lowercase()})" }
         val fingerprint = importId(context.links.joinToString("|") { "${it.kind}:${it.sourceId}:${it.targetId}" } +
-            entries.joinToString("|", prefix = "|") { it.id } + planning.joinToString("|") { it.id } + (existing == null))
-        return Plan(ImportReview(budget, entries.size, accounts.size, accountMap.size - accounts.size,
+            entries.joinToString("|", prefix = "|") { it.id } + planning.joinToString("|") { it.id } + adjustments.joinToString("|") { it.id } + (existing == null))
+        return Plan(ImportReview(budget, entries.size + adjustments.size, accounts.size, accountMap.size - accounts.size,
             categories.size, categoryMap.values.count { it.existing != null }, duplicates, attention, warnings,
             accountDetails, categoryDetails, entries.firstOrNull(), fingerprint),
-            existing == null, accounts + categories + rules + entries + planning, context.links)
+            existing == null, accounts + categories + rules + entries + planning + adjustments, context.links)
     }
 }
 

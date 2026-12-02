@@ -14,7 +14,7 @@ class Recurring @Inject constructor(private val repo: LedgerRepository) {
         val budget = repo.writable(rule.budgetId)
         val old = dao.rule(rule.id)
         val start = LocalDate.parse(rule.start)
-        require(rule.type != EntryType.TRANSFER && rule.interval in 1..366 && (rule.end == null || LocalDate.parse(rule.end) >= start)) {
+        require(rule.type.isCashFlow && rule.interval in 1..366 && (rule.end == null || LocalDate.parse(rule.end) >= start)) {
             "Check the repeat interval and dates."
         }
         require(old == null || old.budgetId == rule.budgetId && old.type == rule.type) { "Create a new rule for a different transaction type." }

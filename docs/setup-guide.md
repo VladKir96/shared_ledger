@@ -498,6 +498,29 @@ Tap the calculator beside an amount field to open it with that field’s value. 
 
 **Category history** shows periodic expense or income totals in the budget currency using the saved conversions and active filters. Use **Categories** to compare categories. Days with no transactions show zero, and missing conversions appear as pending or partial amounts. Tap either chart to see the amounts for that point. Weeks and months use daily buckets, quarters use weekly buckets, and longer ranges use calendar months or groups of months. A single day uses one daily bucket because transactions store the date.
 
+### Adjusting an account balance
+
+1. Open **Settings → Accounts**. Tap the account or open its overflow menu, then choose **Adjust balance**.
+2. Enter the amount on your bank statement or the cash you counted. The field starts with the calculated balance and uses the account's currency. Use the Android keyboard or the calculator. For example, changing **1,258.50 USD** to **1,240.00 USD** previews **−18.50 USD**. To enter a negative balance, use **Change balance sign**.
+3. Keep the current date and time or pick the effective time of a past correction. Check the signed difference, add a note if needed, and tap **Save**. A zero difference disables Save. If any account conversions are pending, complete them first so the calculated balance is known.
+4. Open **Transactions → Filters → Type → Balance adjustment** to find a correction. Tap the row to view its details, edit, or delete it. **Analytics → Account balance history** shows the change from the selected date onward. Transactions with only a booked date count before that day's timed corrections. The chart continues to show closing balances for its existing date buckets.
+
+Owners and Editors can reconcile active shared accounts. Viewers can see synchronized adjustments. Offline corrections queue on the device. If a balance changed before Supabase accepted a correction, the app restores the synced balance and keeps the requested amount as a draft. Open **Settings → Accounts**, choose **Review adjustment**, and confirm the recalculated difference, or choose **Discard draft**. Every saved correction keeps spending, income, and savings goal contributions separate.
+
+#### Enable shared-account adjustments
+
+Local-only accounts work as soon as you install the app. For shared accounts, update the intended linked Supabase project before using this feature. Confirm the target project from the CLI output and review the pending migration list.
+
+```bash
+supabase migration list --remote
+supabase db push --remote --dry-run --skip-vault
+# After reviewing the pending migrations:
+supabase db push --remote --skip-vault
+supabase migration list --remote
+```
+
+Verify `202612020001` appears in both columns. The migration adds a table and extends the existing ledger RPCs. The push notification worker needs no redeploy. Update all devices in the shared budget so their account balances include the new records. [Database migration steps](#5-apply-and-verify-the-database-migrations)
+
 ### Quick transaction entry
 
 Choose an expense or income category to see up to three note suggestions. SharedLedger groups trimmed notes case-insensitively across the active budget's local history. Frequency comes first, followed by the most recent transaction. Tap a chip to fill the Note field. You can edit the note or switch categories without clearing it. In a shared budget, suggestions can include notes on transactions you already have permission to read.
@@ -509,7 +532,7 @@ Create or organize templates in **Settings → Transaction templates**. You can 
 Open **Planning** and choose a budget.
 
 - **Spending limits.** Choose an expense category, amount in the budget currency, and weekly, monthly, yearly, or custom dates. Repeating limits reset on calendar boundaries and unused amounts expire. The card sums actual expenses using their recorded conversions, includes spending from all budget members, and flags pending amounts. Open **View transactions** to see the matching entries. Choose whether an edit begins in the current or a future period. Earlier periods retain their amounts.
-- **Savings goals.** Set a target amount, target date, and optional savings account. Add a contribution or withdrawal to track funds allocated to the goal. For another currency, confirm the conversion and SharedLedger stores the converted amount and rate. You can link an existing transfer into savings and each transfer may be linked once. Use **Contribution history** to see the allocation by member. Actual account balances come from the ordinary ledger. The goal displays estimated monthly savings and warns when visible allocations exceed the linked account balance.
+- **Savings goals.** Set a target amount, target date, and optional savings account. Add a contribution or withdrawal to track funds allocated to the goal. For another currency, confirm the conversion and SharedLedger stores the converted amount and rate. You can link an existing transfer into savings and each transfer may be linked once. Use **Contribution history** to see the allocation by member. Actual account balances include balance adjustments. The goal displays estimated monthly savings and warns when visible allocations exceed the linked account balance.
 - **Payment calendar.** Add an expense or income and set a schedule, optional reminder, and optional member assignment. A monthly payment scheduled on the 31st falls on the last day of shorter months and returns to the 31st when available. Choose **Agenda** or **Calendar** and filter by member, type, or status. Existing recurring transactions also appear. To settle an occurrence, mark it paid or received and confirm the normal editor, or link an existing transaction. A completed occurrence uses one ledger entry. You can also skip or cancel an occurrence without creating an entry.
 - **Permissions.** Owners and Editors can write planning records. Viewers can read shared records. Templates, goals, and planned payments have a privacy toggle in connected budgets. Personal plans remain visible to their creator, including on their other signed-in devices. Unconnected budgets keep their plans on the device.
 

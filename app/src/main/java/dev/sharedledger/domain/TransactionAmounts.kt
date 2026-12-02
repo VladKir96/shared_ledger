@@ -12,6 +12,9 @@ fun Entry.isBudgetApproximate(): Boolean = budgetAmount != null && currency != b
     !budgetRateSource.isManualBudgetRate()
 
 fun transactionAmounts(entry: Entry, selectedCurrency: String): TransactionAmounts {
+    if (entry.type == EntryType.BALANCE_ADJUSTMENT) return TransactionAmounts(
+        MonetaryLine(entry.amount.decimal(), entry.currency), emptyList()
+    )
     if (entry.type == EntryType.TRANSFER) return TransactionAmounts(
         MonetaryLine(entry.amount.decimal(), entry.currency),
         listOfNotNull(entry.destinationAmount?.let { MonetaryLine(it.decimal(), requireNotNull(entry.destinationCurrency)) })

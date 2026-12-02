@@ -12,6 +12,7 @@ enum class GroupBy {
         DATE -> entry.date
         CATEGORY -> when (entry.type) {
             EntryType.TRANSFER -> TRANSFERS
+            EntryType.BALANCE_ADJUSTMENT -> ADJUSTMENTS
             EntryType.INCOME -> entry.categoryId ?: "uncategorized-income"
             EntryType.EXPENSE -> entry.categoryId ?: "uncategorized-expense"
         }
@@ -25,6 +26,7 @@ enum class GroupBy {
 
     companion object {
         const val TRANSFERS = "transfer"
+        const val ADJUSTMENTS = "balance-adjustment"
         private val dateSorts = listOf(GroupSort.NEWEST, GroupSort.OLDEST, GroupSort.AMOUNT_HIGH, GroupSort.AMOUNT_LOW)
         private val namedSorts = listOf(GroupSort.NAME_ASC, GroupSort.NAME_DESC, GroupSort.AMOUNT_HIGH, GroupSort.AMOUNT_LOW)
     }

@@ -159,7 +159,7 @@ fun HistoryScreen(state: LedgerState, vm: LedgerViewModel, visit: Int, openEntry
     val names = remember(state.ledger.categories) { state.ledger.categories.associate { it.id to it.name } }
     val accounts = remember(state.ledger.accounts) { state.ledger.accounts.associate { it.id to it.name } }
     val members = remember(state.ledger.members) { state.ledger.members.associate { it.userId to it.name } }
-    val aggregated = remember(state.entries, group, currency) { transactionGroups(state.entries, currency, group::key) }
+    val aggregated = remember(state.historyEntries, group, currency) { transactionGroups(state.historyEntries, currency, group::key) }
     val otherLabel = when (group) {
         GroupBy.DATE -> ""
         GroupBy.CATEGORY -> tr("Uncategorized")
@@ -168,7 +168,7 @@ fun HistoryScreen(state: LedgerState, vm: LedgerViewModel, visit: Int, openEntry
     }
     val groupNames = when (group) {
         GroupBy.DATE -> emptyMap()
-        GroupBy.CATEGORY -> names + (GroupBy.TRANSFERS to tr("Transfers"))
+        GroupBy.CATEGORY -> names + mapOf(GroupBy.TRANSFERS to tr("Transfers"), GroupBy.ADJUSTMENTS to tr("Balance adjustment"))
         GroupBy.ACCOUNT -> accounts
         GroupBy.PAYER -> members
     }
@@ -185,7 +185,7 @@ fun HistoryScreen(state: LedgerState, vm: LedgerViewModel, visit: Int, openEntry
     val anyCollapsed = displayedKeys.any { !expansion.isExpanded(it) }
     val anyExpanded = displayedKeys.any { expansion.isExpanded(it) }
     fun expandVisible(expand: Boolean) {
-        val knownKeys = state.ledger.entries.asSequence().filter { it.deletedAt == null }.map(group::key).toSet()
+        val knownKeys = state.ledger.accountEntries.asSequence().filter { it.deletedAt == null }.map(group::key).toSet()
         expansionState.value = expansion.setVisible(displayedKeys, knownKeys, expand)
     }
     val focus = LocalFocusManager.current

@@ -24,6 +24,8 @@ import androidx.compose.ui.unit.dp
 import dev.sharedledger.data.*
 import dev.sharedledger.domain.*
 import java.math.BigDecimal
+import java.time.LocalDate
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @Composable
 fun SettingsScreen(state: LedgerState, vm: LedgerViewModel, openUpdates: Boolean = false,
@@ -154,9 +156,19 @@ private fun Budgets(state: LedgerState, vm: LedgerViewModel) {
 private fun Accounts(state: LedgerState, vm: LedgerViewModel) {
     val budget = state.budget ?: return
     var editor by remember { mutableStateOf<Account?>(null) }
-    val balances by produceState(emptyMap<String, Balance>(), state.ledger.accounts, state.ledger.entries) {
+    var details by remember(budget.id) { mutableStateOf<String?>(null) }
+    var adjusting by remember(budget.id) { mutableStateOf<String?>(null) }
+    var reviewing by remember(budget.id) { mutableStateOf<String?>(null) }
+    val issueFlow = remember(budget.id, budget.principal) { vm.repository.dao.adjustmentConflicts(budget.id, budget.principal) }
+    val issues by issueFlow.collectAsStateWithLifecycle(emptyList())
+    val drafts = remember(issues) { issues.mapNotNull { change ->
+        runCatching { ledgerJson.decodeFromString<BalanceAdjustment>(change.body) }.getOrNull()?.let { it to change }
+    } }
+    val balances by produceState(emptyMap<String, Balance>(), state.ledger.accounts, state.ledger.entries, state.ledger.adjustments) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            state.ledger.accounts.associate { it.id to accountBalance(it, state.ledger.entries) }
+            val entries = state.ledger.accountEntries
+            val today = LocalDate.now()
+            state.ledger.accounts.associate { it.id to accountBalance(it, entries, today) }
         }
     }
     val active = state.ledger.accounts.filterNot { it.archived }
@@ -177,8 +189,10 @@ private fun Accounts(state: LedgerState, vm: LedgerViewModel) {
             }
         }
         items(state.ledger.accounts, key = { it.id }) { account ->
+            val canAdjust = budget.role != Role.VIEWER && !account.archived
             Panel(Modifier.fillMaxWidth()) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth().clickable { details = account.id }, verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     CategoryMark(account.icon, account.color)
                     Column(Modifier.weight(1f)) {
                         Text(account.name, style = MaterialTheme.typography.titleMedium)
@@ -190,6 +204,16 @@ private fun Accounts(state: LedgerState, vm: LedgerViewModel) {
                             if (it.pending > 0) Text(tr("Partial balance"), style = MaterialTheme.typography.labelSmall)
                         }
                     }
+                    if (canAdjust) Box {
+                        var menu by remember { mutableStateOf(false) }
+                        IconButton({ menu = true }) { Icon(Icons.Outlined.MoreVert, tr("Account actions")) }
+                        DropdownMenu(menu, { menu = false }) {
+                            DropdownMenuItem({ Text(tr("Adjust balance")) }, {
+                                menu = false
+                                adjusting = account.id
+                            })
+                        }
+                    }
                 }
                 if (budget.role == Role.OWNER) Row {
                     TextButton({ editor = account }) { Text(tr("Edit")) }
@@ -199,7 +223,41 @@ private fun Accounts(state: LedgerState, vm: LedgerViewModel) {
                         }
                     }) { Text(if (account.archived) "Restore" else "Archive") }
                 }
+                drafts.filter { (draft, _) -> draft.accountId == account.id }.forEach { (draft, issue) ->
+                    Text(tr("Balance adjustment needs review"), color = MaterialTheme.colorScheme.error)
+                    val deleted = issue.remoteBody?.let { body ->
+                        runCatching { ledgerJson.decodeFromString<BalanceAdjustment>(body).deletedAt != null }.getOrDefault(false)
+                    } == true
+                    if (budget.role != Role.VIEWER && draft.deletedAt == null && !deleted) {
+                        TextButton({ reviewing = issue.recordId }) { Text(tr("Review adjustment")) }
+                    }
+                    TextButton({ vm.execute { vm.sync.resolve(issue, false) } }) { Text(tr("Discard draft")) }
+                }
             }
+        }
+    }
+    state.ledger.accounts.find { it.id == details }?.let { account ->
+        val balance = balances[account.id]
+        AlertDialog(onDismissRequest = { details = null }, title = { Text(account.name) }, text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(tr(account.type.label()) + " · " + account.currency)
+                Text(tr("Opening balance") + " · " + money(account.opening.decimal(), account.currency))
+                balance?.let { Text(tr("Current balance") + " · " + money(it.value, account.currency)) }
+                if (balance != null && balance.pending > 0) Text(tr("Partial balance"))
+            }
+        }, confirmButton = {
+            if (budget.role != Role.VIEWER && !account.archived) TextButton({
+                details = null
+                adjusting = account.id
+            }) { Text(tr("Adjust balance")) }
+        }, dismissButton = { TextButton({ details = null }) { Text(tr("Close")) } })
+    }
+    state.ledger.accounts.find { it.id == adjusting }?.let { account ->
+        BalanceAdjustmentDialog(state, vm, account, null, { adjusting = null })
+    }
+    drafts.find { (draft, _) -> draft.id == reviewing }?.let { (draft, issue) ->
+        state.ledger.accounts.find { it.id == draft.accountId }?.let { account ->
+            BalanceAdjustmentDialog(state, vm, account, draft, { reviewing = null }, issue)
         }
     }
     editor?.let { account ->

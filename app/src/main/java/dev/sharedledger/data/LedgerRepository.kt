@@ -9,12 +9,14 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
 import java.math.BigDecimal
 import java.math.MathContext
 import java.math.RoundingMode
 import java.time.LocalDate
+import java.time.ZonedDateTime
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -24,8 +26,11 @@ data class Ledger(
     val entries: List<Entry> = emptyList(),
     val rules: List<Rule> = emptyList(),
     val members: List<Member> = emptyList(),
-    val plans: List<PlanningRecord> = emptyList()
-)
+    val plans: List<PlanningRecord> = emptyList(),
+    val adjustments: List<BalanceAdjustment> = emptyList()
+) {
+    internal val accountEntries get() = if (adjustments.isEmpty()) entries else entries + adjustments.map(BalanceAdjustment::historyEntry)
+}
 
 data class EntryDraft(
     val type: EntryType, val amount: BigDecimal, val date: LocalDate, val accountId: String,
@@ -45,7 +50,9 @@ class LedgerRepository @Inject constructor(val db: LedgerDatabase, private val r
         dao.accountsFlow(budget), dao.categoriesFlow(budget), dao.entriesFlow(budget), dao.rulesFlow(budget), dao.members(budget)
     ) { accounts, categories, entries, rules, members ->
         Ledger(accounts.filter { it.deletedAt == null }, categories.filter { it.deletedAt == null }, entries, rules, members)
-    }.combine(dao.planningFlow(budget)) { ledger, records -> ledger.copy(plans = records) }.flowOn(Dispatchers.IO)
+    }.combine(dao.planningFlow(budget)) { ledger, records -> ledger.copy(plans = records) }
+        .combine(dao.adjustmentsFlow(budget)) { ledger, rows -> ledger.copy(adjustments = rows.filter { it.deletedAt == null }) }
+        .flowOn(Dispatchers.IO)
 
     suspend fun purgePrincipal(user: String) = db.withTransaction {
         dao.protectedBudgets(user).forEach { purgeBudget(it.id) }
@@ -105,6 +112,7 @@ class LedgerRepository @Inject constructor(val db: LedgerDatabase, private val r
         dao.categories(budgetId).forEach { store(cloud, it) }
         dao.rules(budgetId).forEach { store(cloud, it.copy(creator = user, payer = user)) }
         dao.entries(budgetId).forEach { store(cloud, it.copy(creator = user, payer = user)) }
+        dao.adjustments(budgetId).filter { it.deletedAt == null }.forEach { store(cloud, it.copy(creator = user), imported = true) }
         dao.planning(budgetId).filter { it.deletedAt == null }.forEach {
             store(cloud, it.copy(creator = user, shared = it.kind == PlanKind.LIMIT))
         }
@@ -132,7 +140,8 @@ class LedgerRepository @Inject constructor(val db: LedgerDatabase, private val r
         require(old == null || old.budgetId == budget.id)
         val currency = value.currency.validCurrency()
         require(old == null || old.currency == currency ||
-            dao.entries(budget.id).none { it.accountId == value.id || it.destinationId == value.id }) {
+            dao.entries(budget.id).none { it.accountId == value.id || it.destinationId == value.id } &&
+            dao.adjustments(budget.id).none { it.accountId == value.id }) {
             "Create a new account to use a different currency once this account has transactions."
         }
         val opening = requireNotNull(parseMoney(value.opening)) { "Enter a valid opening balance." }
@@ -140,9 +149,52 @@ class LedgerRepository @Inject constructor(val db: LedgerDatabase, private val r
             updatedAt = System.currentTimeMillis()))
     }
 
+    suspend fun saveBalanceAdjustment(budgetId: String, accountId: String, effective: ZonedDateTime, actual: BigDecimal,
+                                      expected: BigDecimal, expectedDayEnd: BigDecimal, note: String, adjustmentId: String? = null,
+                                      reviewOperation: String? = null) = db.withTransaction {
+        val budget = writable(budgetId)
+        val account = requireNotNull(dao.account(accountId)?.takeIf { it.budgetId == budgetId && it.deletedAt == null })
+        require(!account.archived || adjustmentId != null) { "Choose an active account." }
+        val stamp = effective.toInstant().toEpochMilli()
+        require(stamp in 0..System.currentTimeMillis()) { "Choose a date and time no later than now." }
+        require(note.length <= 2000 && parseMoney(actual.storage()) != null) { "Enter a valid actual balance." }
+        val key = adjustmentId ?: id()
+        val prior = dao.adjustment(key)
+        val pending = dao.pending("adjustment", key)
+        require(prior == null || prior.accountId == accountId && prior.budgetId == budgetId && prior.deletedAt == null)
+        require(adjustmentId == null || prior != null || reviewOperation != null)
+        require(pending == null || pending.principal == budget.principal)
+        require(pending?.remoteVersion == null && reviewOperation == null ||
+            pending?.remoteVersion != null && pending.budgetId == budgetId && pending.operationId == reviewOperation) {
+            "Review the conflicting adjustment before saving."
+        }
+        val baseline = balanceForAdjustment(account, dao.entries(budgetId), dao.adjustments(budgetId),
+            effective.toLocalDate(), stamp, key)
+        require(baseline.pending == 0) { "Finish pending account conversions before adjusting the balance." }
+        require(baseline.value.compareTo(expected) == 0 && baseline.dayEnd.compareTo(expectedDayEnd) == 0) {
+            "The calculated balance changed. Review the adjustment and try again."
+        }
+        val delta = actual.forCurrency(account.currency) - baseline.value
+        require(delta.signum() != 0 && delta.precision() - delta.scale() <= 20) { "Enter a different actual balance." }
+        val now = System.currentTimeMillis()
+        if (reviewOperation != null) dao.removePending("adjustment", key)
+        store(budget, BalanceAdjustment(key, budget.id, account.id, account.currency, delta.storage(), baseline.value.storage(),
+            effective.toLocalDate().toString(), stamp, effective.zone.id, note.trim(), prior?.creator ?: budget.principal,
+            prior?.createdAt ?: now, now), adjustmentDayEnd = baseline.dayEnd)
+    }
+
+    suspend fun deleteBalanceAdjustment(value: BalanceAdjustment) = db.withTransaction {
+        val budget = writable(value.budgetId)
+        val current = dao.adjustment(value.id)?.takeIf { it.budgetId == budget.id && it.deletedAt == null }
+            ?: return@withTransaction
+        require(dao.pending("adjustment", current.id)?.remoteVersion == null) { "Review the conflicting adjustment before saving." }
+        val now = System.currentTimeMillis()
+        store(budget, current.copy(deletedAt = now, updatedAt = now))
+    }
+
     suspend fun saveCategory(value: Category) = db.withTransaction {
         val budget = writable(value.budgetId, true)
-        require(value.type != EntryType.TRANSFER)
+        require(value.type.isCashFlow)
         val previous = dao.category(value.id)
         require(previous == null || previous.budgetId == budget.id && previous.type == value.type)
         store(budget, value.copy(name = value.name.cleanName(), updatedAt = System.currentTimeMillis()))
@@ -191,6 +243,7 @@ class LedgerRepository @Inject constructor(val db: LedgerDatabase, private val r
 
     internal suspend fun prepare(budget: Budget, account: Account, draft: EntryDraft, old: Entry? = null,
                                  allowOlder: Boolean = false): Entry {
+        require(draft.type != EntryType.BALANCE_ADJUSTMENT)
         val currency = draft.currency.validCurrency()
         val amount = old?.takeIf { it.currency == currency && it.amount.decimal().compareTo(draft.amount) == 0 }
             ?.amount?.decimal() ?: draft.amount.forCurrency(currency)
@@ -357,7 +410,7 @@ class LedgerRepository @Inject constructor(val db: LedgerDatabase, private val r
     }
 
     internal suspend fun store(budget: Budget, value: LedgerRecord, rateOnly: Boolean = false, imported: Boolean = false,
-                               payment: PaymentOccurrence? = null) {
+                               payment: PaymentOccurrence? = null, adjustmentDayEnd: BigDecimal? = null) {
         val (kind, encoded) = when (value) {
             is Budget -> { dao.put(value); "budget" to ledgerJson.encodeToString(value) }
             is Account -> { dao.put(value); "account" to ledgerJson.encodeToString(value) }
@@ -365,6 +418,7 @@ class LedgerRepository @Inject constructor(val db: LedgerDatabase, private val r
             is Entry -> { dao.put(value); "entry" to ledgerJson.encodeToString(value) }
             is Rule -> { dao.put(value); "rule" to ledgerJson.encodeToString(value) }
             is PlanningRecord -> { dao.put(value); "planning" to ledgerJson.encodeToString(value) }
+            is BalanceAdjustment -> { dao.put(value); "adjustment" to ledgerJson.encodeToString(value) }
             else -> error("Unknown record")
         }
         if (budget.principal != null) {
@@ -375,13 +429,20 @@ class LedgerRepository @Inject constructor(val db: LedgerDatabase, private val r
             val completion = payment?.let { ledgerJson.encodeToJsonElement(it) }
                 ?: if (value is Entry && value.deletedAt == null && pending != null)
                     ledgerJson.parseToJsonElement(pending.body).jsonObject["paymentOccurrence"] else null
-            val body = if (completion == null) encoded else JsonObject(
-                ledgerJson.parseToJsonElement(encoded).jsonObject + ("paymentOccurrence" to completion)).toString()
+            val body = when {
+                completion != null -> JsonObject(ledgerJson.parseToJsonElement(encoded).jsonObject +
+                    ("paymentOccurrence" to completion)).toString()
+                adjustmentDayEnd != null -> JsonObject(ledgerJson.parseToJsonElement(encoded).jsonObject +
+                    ("expectedDayEnd" to JsonPrimitive(adjustmentDayEnd.storage()))).toString()
+                value is BalanceAdjustment && imported -> JsonObject(ledgerJson.parseToJsonElement(encoded).jsonObject +
+                    ("replay" to JsonPrimitive(true))).toString()
+                else -> encoded
+            }
             val operation = if (imported) importOperation(kind, body) else id()
             dao.put(PendingChange(kind, value.id, budget.id, operation, body,
                 pending?.baseVersion ?: dao.version(kind, value.id) ?: 0,
                 pending?.remoteVersion, pending?.remoteBody, rateOnly && pending?.rateOnly != false,
-                kind != "planning" && (imported || pending?.imported == true), principal = budget.principal))
+                kind !in setOf("planning", "adjustment") && (imported || pending?.imported == true), principal = budget.principal))
         }
     }
 }

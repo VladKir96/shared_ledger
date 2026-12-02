@@ -7,6 +7,7 @@ SharedLedger is a native Android expense tracker for personal and shared budgets
 ## Features
 
 - Track income, expenses, accounts, categories, and transfers. Search transactions and compare balances and spending in Analytics.
+- Reconcile a bank or cash account by entering its actual balance in its own currency. The correction appears in Transactions and account balance history while opening balances and income and expense totals stay intact. [Adjusting an account balance](docs/setup-guide.md#adjusting-an-account-balance)
 - Explore every valued category in the **Home** donut. In **Transactions**, expand or collapse all filtered groups while keeping their totals visible. Pull down from the top to clear temporary filters. [Overview controls](docs/setup-guide.md#explore-and-reset-the-overview)
 - Reuse the three most frequently entered notes for the selected category and save common expenses or income as transaction templates. [Quick transaction entry](docs/setup-guide.md#quick-transaction-entry)
 - Track category limits, savings allocations, and upcoming payments in **Planning**. Compare up to four expense periods in **Analytics**. [Financial planning](docs/setup-guide.md#financial-planning) · [Compare expense periods](docs/setup-guide.md#compare-expense-periods)

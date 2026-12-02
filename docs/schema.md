@@ -12,6 +12,7 @@ The Android sources live under `app/src/main/java/dev/sharedledger`. Presentatio
 | Accounts | Budget-owned wallet, account currency and signed opening balance |
 | Categories | Budget-owned expense or income label with icon, color, order and archive state |
 | Transactions | Budget, source account, optional destination, category, payer and creator |
+| Balance adjustments | Budget, account, signed movement in the native currency, effective date and time, and creator |
 | Recurring rules | Budget, account, category, original date and occurrence cursor |
 | Exchange rates | Local cache keyed by pair, effective date and provider, with separate dated lookup records |
 | Invitations | Backend-only hashes with expiry, redemption count and revocation state |
@@ -47,6 +48,12 @@ Room migration 5 to 6 preserves previous outbox payloads and assigns them to the
 Room applies the reviewed merge in one transaction. Stable IDs and local import links preserve account and category mappings and identify reimports. Ordinary restore keeps the version 1 archive structure and is local.
 
 Cloud merges mark their new records in the sync outbox. Supabase migration `202611210002` adds `ledger_import_batch`, which checks active Owner or Editor membership under the per-budget lock and processes up to 50 creates per call. Existing IDs with conflicting writes are returned for review. A retry reuses the operation IDs to acknowledge already accepted records. Batch transactions resolve accounts and categories before dependent rules and transactions. The RPC cannot modify budget settings or memberships, and direct account/category maintenance remains owner-only.
+
+### Account balance adjustments
+
+Room migration 8 to 9 and Supabase migration `202612020001` add a dedicated adjustment table. Each record stores the signed difference, the calculated balance before the change, the effective instant and ledger date with its time zone, and the original creator. Calculations for an edit omit the adjustment being edited. Date-only transactions are included on their booked day before timed adjustments. Account histories include signed adjustments in the balances from that day onward. The regular transaction and planning tables still drive income, expense, savings contributions, exchange-rate learning, and push notifications.
+
+The existing sync lock serializes balance writes with ordinary ledger changes. The Android editor and server check the effective balance and the selected day's closing balance before accepting a correction. The second check protects against another same-day adjustment saved at a later time. Supabase keeps conflicts as drafts on the client and uses tombstones and operation IDs for edits, deletions, and retries. The separate optional snapshot field keeps the original record list compatible with older clients. Older clients need an upgrade to include adjustments in balances.
 
 ## Invitation lifecycle
 

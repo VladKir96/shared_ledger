@@ -165,7 +165,7 @@ private fun AccountHistoryPanel(state: LedgerState) {
         }.toMap()
     }
     val filtered = eligible.filter { it.id in selected }.map { it.copy(color = colors.getValue(it.id)) }
-    val ledger = state.ledger.entries
+    val ledger = remember(state.ledger.entries, state.ledger.adjustments) { state.ledger.accountEntries }
     val period = state.period
     val today = LocalDate.now()
     val history by key(state.budget?.id, filtered, period) {

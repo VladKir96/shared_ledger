@@ -14,14 +14,15 @@ data class Archive(val version: Int = 1, val budgets: List<BudgetArchive>, val r
 data class BudgetArchive(
     val budget: Budget, val accounts: List<Account>, val categories: List<Category>,
     val entries: List<Entry>, val rules: List<Rule>, val members: List<Member> = emptyList(),
-    val planning: List<PlanningRecord> = emptyList()
+    val planning: List<PlanningRecord> = emptyList(),
+    val adjustments: List<BalanceAdjustment> = emptyList()
 )
 
 data class CsvTable(val headers: List<String>, val rows: List<List<String>>)
 data class CsvMapping(val date: String, val amount: String, val type: String?, val currency: String?, val category: String?,
                       val account: String?, val note: String?, val id: String?)
 data class ImportPreview(val archive: Archive, val errors: List<String> = emptyList(), val rejectedRows: Int = errors.size) {
-    val count get() = archive.budgets.sumOf { it.entries.size }
+    val count get() = archive.budgets.sumOf { it.entries.size + it.adjustments.size }
 }
 
 class Portability @Inject constructor(private val repo: LedgerRepository) {
@@ -47,9 +48,10 @@ class Portability @Inject constructor(private val repo: LedgerRepository) {
                     visible.associate { it.id to it.id }, entries.associate { it.id to it.id })
                     ?.copy(creator = item.creator, shared = item.shared)
             }
+            val adjustments = dao.adjustments(key).filter { it.deletedAt == null && LocalDate.parse(it.date) in range }
             BudgetArchive(budget.copy(principal = null, owner = null, role = Role.OWNER), accounts,
                 categories, entries, dao.rules(key).filter { rule -> rule.deletedAt == null || entries.any { it.ruleId == rule.id } },
-                dao.membersOnce(key), planning)
+                dao.membersOnce(key), planning, adjustments)
         }
         Archive(budgets = budgets, rates = rates.toList())
     }
@@ -70,7 +72,8 @@ class Portability @Inject constructor(private val repo: LedgerRepository) {
         }
         listOf(archive.budgets.flatMap { it.accounts.map(Account::id) }, archive.budgets.flatMap { it.categories.map(Category::id) },
             archive.budgets.flatMap { it.rules.map(Rule::id) }, archive.budgets.flatMap { it.entries.map(Entry::id) },
-            archive.budgets.flatMap { it.planning.map(PlanningRecord::id) }).forEach { ids ->
+            archive.budgets.flatMap { it.planning.map(PlanningRecord::id) },
+            archive.budgets.flatMap { it.adjustments.map(BalanceAdjustment::id) }).forEach { ids ->
             require(ids.distinct().size == ids.size) { "The archive reuses record identifiers across budgets." }
         }
         archive.rates.forEach { rate ->
@@ -106,7 +109,7 @@ class Portability @Inject constructor(private val repo: LedgerRepository) {
         }
         value.categories.forEach {
             it.id.requireId(); it.name.cleanName()
-            require(it.budgetId == budget.id && it.type != EntryType.TRANSFER)
+            require(it.budgetId == budget.id && it.type.isCashFlow)
         }
         value.members.forEach {
             it.userId.requireId(); it.name.cleanName()
@@ -119,13 +122,24 @@ class Portability @Inject constructor(private val repo: LedgerRepository) {
             val start = LocalDate.parse(it.start)
             require(it.end == null || LocalDate.parse(it.end) >= start)
         }
+        value.adjustments.forEach { adjustment ->
+            adjustment.id.requireId()
+            require(adjustment.budgetId == budget.id && adjustment.deletedAt == null &&
+                accounts[adjustment.accountId]?.currency == adjustment.currency && adjustment.note.length <= 2000)
+            val amount = requireNotNull(adjustment.amount.takeIf { it.length <= 32 }?.toBigDecimalOrNull())
+            val before = requireNotNull(adjustment.balanceBefore.takeIf { it.length <= 42 }?.toBigDecimalOrNull())
+            require(amount.signum() != 0 && amount.precision() - amount.scale() <= 20 &&
+                amount.scale() in 0..10 && before.precision() - before.scale() <= 30 && before.scale() in 0..10)
+            val effective = java.time.Instant.ofEpochMilli(adjustment.effectiveAt).atZone(java.time.ZoneId.of(adjustment.zone))
+            require(adjustment.effectiveAt >= 0 && effective.toLocalDate() == LocalDate.parse(adjustment.date))
+        }
         val occurrences = mutableSetOf<Pair<String, String>>()
         value.entries.forEach { entry ->
             entry.id.requireId(); entry.currency.validCurrency(); entry.budgetCurrency.validCurrency(); entry.accountCurrency.validCurrency()
             entry.validateBankConversion()
             val date = LocalDate.parse(entry.date)
             val amount = parseMoney(entry.amount)
-            require(entry.budgetId == budget.id && accounts[entry.accountId]?.currency == entry.accountCurrency &&
+            require(entry.type != EntryType.BALANCE_ADJUSTMENT && entry.budgetId == budget.id && accounts[entry.accountId]?.currency == entry.accountCurrency &&
                 entry.note.length <= 2000 && amount?.signum() == 1) { "A transaction has an invalid account or amount." }
             require(entry.ruleId == null || rules[entry.ruleId]?.type == entry.type && occurrences.add(entry.ruleId to entry.date)) {
                 "The archive contains an invalid or duplicate recurring occurrence."
@@ -222,6 +236,17 @@ class Portability @Inject constructor(private val repo: LedgerRepository) {
                     repo.store(budget, adjusted)
                     inserted++
                 }
+            }
+            value.adjustments.forEach { adjustment ->
+                val accountId = accountMap.getValue(adjustment.accountId)
+                val current = dao.adjustment(adjustment.id)
+                require(current == null || current.budgetId == budget.id && current.accountId == accountId) {
+                    "A balance adjustment identifier belongs to another account."
+                }
+                if (current == null) {
+                    repo.store(budget, adjustment.copy(budgetId = budget.id, accountId = accountId))
+                    inserted++
+                } else duplicates++
             }
             val planIds = value.planning.associate { it.id to it.id }
             val entryIds = value.entries.associate { it.id to it.id }

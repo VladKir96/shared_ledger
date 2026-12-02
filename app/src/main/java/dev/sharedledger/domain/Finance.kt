@@ -19,7 +19,9 @@ val currencyCodes: List<String> by lazy {
         .filterNot { it in initialCurrencies }.sorted()
 }
 
-enum class EntryType { EXPENSE, INCOME, TRANSFER }
+enum class EntryType { EXPENSE, INCOME, TRANSFER, BALANCE_ADJUSTMENT }
+
+internal val EntryType.isCashFlow get() = this == EntryType.EXPENSE || this == EntryType.INCOME
 enum class AccountType { CASH, DEBIT_CARD, CREDIT_CARD, BANK, SAVINGS, OTHER }
 enum class BudgetType { PERSONAL, SHARED }
 enum class Role { OWNER, EDITOR, VIEWER }

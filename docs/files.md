@@ -34,6 +34,8 @@ The root object has `version`, `budgets`, and `rates`. Version 1 stores each bud
 
 Cross-currency entries may include an optional `bankConversion` object with the source, confirmation timestamp, and date of the bank confirmation used for a suggestion. The existing amount and rate fields carry the original, account, and budget values. Older version 1 files and historical estimate metadata remain readable. A full backup restore preserves explicit bank confirmation. A merge preserves historical confirmation and amounts and excludes the copied observation from automatic suggestions in the destination.
 
+Each budget may carry an optional `adjustments` array. A full JSON backup preserves each adjustment's signed native-currency amount, account ID, effective date and time zone, author, and note. A date-filtered export includes adjustments in the selected range. Restore and merge skip adjustments they have already imported. Use JSON to back up adjustments. CSV retains its ordinary transaction rows.
+
 ## CSV
 
 CSV exports one transaction per row. Fields include the transaction ID, budget name, date, type, original amount and currency, account, category, note, budget conversion metadata, and transfer destination fields.
