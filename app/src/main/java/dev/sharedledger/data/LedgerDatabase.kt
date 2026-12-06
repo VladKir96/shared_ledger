@@ -5,6 +5,10 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface LedgerDao {
+    @Query("SELECT * FROM template_usage WHERE budgetId = :budget AND principal = :principal")
+    fun templateUsage(budget: String, principal: String): Flow<List<TemplateUsage>>
+    @Upsert suspend fun put(value: TemplateUsage)
+
     @Query("SELECT * FROM balance_adjustments WHERE budgetId = :budget")
     fun adjustmentsFlow(budget: String): Flow<List<BalanceAdjustment>>
     @Query("SELECT * FROM balance_adjustments WHERE budgetId = :budget")
@@ -189,8 +193,8 @@ interface LedgerDao {
 @Database(
     entities = [Budget::class, Account::class, Category::class, Entry::class, Rule::class, Rate::class, Member::class,
         Preferences::class, PendingChange::class, RemoteVersion::class, RateCheck::class, RateSyncRecord::class, ImportLink::class,
-        BankLearningReset::class, SyncCheckpoint::class, PlanningRecord::class, BalanceAdjustment::class, PrivateGoalReservations::class],
-    version = 10,
+        BankLearningReset::class, SyncCheckpoint::class, PlanningRecord::class, BalanceAdjustment::class, PrivateGoalReservations::class, TemplateUsage::class],
+    version = 11,
     exportSchema = true
 )
 @TypeConverters(BankConversionConverter::class)
@@ -198,6 +202,11 @@ abstract class LedgerDatabase : RoomDatabase() {
     abstract fun ledger(): LedgerDao
 
     companion object {
+        val MIGRATION_10_11 = object : androidx.room.migration.Migration(10, 11) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS template_usage (budgetId TEXT NOT NULL, principal TEXT NOT NULL, templateId TEXT NOT NULL, usedAt INTEGER NOT NULL, PRIMARY KEY (budgetId, principal, templateId), FOREIGN KEY (budgetId) REFERENCES budgets (id) ON UPDATE NO ACTION ON DELETE CASCADE)")
+            }
+        }
         val MIGRATION_9_10 = object : androidx.room.migration.Migration(9, 10) {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                 db.execSQL("CREATE TABLE IF NOT EXISTS private_goal_reservations (budgetId TEXT NOT NULL, principal TEXT NOT NULL, amounts TEXT NOT NULL, PRIMARY KEY (budgetId), FOREIGN KEY (budgetId) REFERENCES budgets (id) ON UPDATE NO ACTION ON DELETE CASCADE)")

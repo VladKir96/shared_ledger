@@ -42,7 +42,7 @@ internal data class PushDestination(
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class LedgerViewModel @Inject constructor(val repository: LedgerRepository, val auth: CloudAuth, val sync: SyncEngine, val recurring: Recurring, val portability: Portability,
-    val planning: Planning,
+    val planning: Planning, val shopping: Shopping,
     val rates: Rates, val rateRefresh: RateRefresh, val rateNetwork: RateNetwork, val push: PushNotifications, val planningNotices: PlanningNotices, val paymentNotifications: PaymentNotifications, val updates: AppUpdates) : ViewModel() {
     private val events = Channel<String>(Channel.BUFFERED)
     val messages = events.receiveAsFlow()
@@ -58,6 +58,11 @@ class LedgerViewModel @Inject constructor(val repository: LedgerRepository, val 
     private var authJob: Job? = null
     val period = MutableStateFlow(Period())
     val filters = MutableStateFlow(Filters())
+    private val expandedAnalytics = MutableStateFlow(emptySet<String>())
+    val analyticsSections = expandedAnalytics.asStateFlow()
+    fun toggleAnalyticsSection(section: String) = expandedAnalytics.update {
+        if (section in it) it - section else it + section
+    }
     private val options = combine(repository.principal.flatMapLatest(repository.dao::budgets), repository.dao.preferencesFlow()) { budgets, preferences ->
         val prefs = preferences ?: Preferences()
         Triple(budgets, budgets.find { it.id == prefs.activeBudget } ?: budgets.firstOrNull(), prefs)

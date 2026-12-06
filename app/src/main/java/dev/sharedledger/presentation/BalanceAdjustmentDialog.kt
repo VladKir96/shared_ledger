@@ -143,7 +143,6 @@ internal fun BalanceAdjustmentDetails(state: LedgerState, vm: LedgerViewModel, r
                 state.ledger.members.find { it.userId == record.creator }?.let {
                     Text(stringResource(R.string.adjustment_recorded_by, it.name))
                 }
-                if (record.note.isNotBlank()) Text(record.note)
                 if (writable) TextButton({ deleting = true }) { Text(tr("Delete")) }
             }
         }, confirmButton = { TextButton(if (writable) ({ editing = true }) else dismiss) { Text(tr(if (writable) "Edit" else "Close")) } },

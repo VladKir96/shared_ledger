@@ -37,6 +37,7 @@ fun AdditionalSettingsLinks(open: (String) -> Unit) {
 @Composable
 fun PreferenceSettingsLinks(open: (String) -> Unit) {
     SettingsLink("Language", "English, Russian or Serbian", Icons.Outlined.Language, open)
+    SettingsLink("Add home screen widget", "Open the expense editor from your launcher", Icons.Outlined.Widgets, open)
 }
 
 @Composable
@@ -46,11 +47,14 @@ fun AdvancedSettings(screen: String, state: LedgerState, vm: LedgerViewModel, on
         "Recurring transactions" -> RecurringSettings(state, vm)
         "Currencies", "Exchange rates" -> CurrencySettings(state, vm)
         "Import and export" -> PortabilitySettings(state, vm)
+        "Add home screen widget" -> QuickWidgetSettings()
         "Language" -> Column(Modifier.padding(18.dp)) {
+            val context = LocalContext.current
             val languages = linkedMapOf("" to "Device language", "en" to "English", "ru" to "Русский", "sr-Latn" to "Srpski (latinica)")
             val current = AppCompatDelegate.getApplicationLocales().toLanguageTags()
             Select("App language", current, languages.keys.toList(), { languages[it] ?: it }, Modifier.fillMaxWidth()) {
                 AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(it))
+                (context.applicationContext as dev.sharedledger.LedgerApplication).widgets.refresh()
             }
         }
     }
@@ -455,5 +459,17 @@ private fun CsvDialog(table: CsvTable, defaultCurrency: String, dismiss: () -> U
         Select("Category", category, options, label, Modifier.fillMaxWidth()) { category = it }
         Select("Note", note, options, label, Modifier.fillMaxWidth()) { note = it }
         Select("Transaction ID", id, options, label, Modifier.fillMaxWidth()) { id = it }
+    }
+}
+
+
+@Composable
+private fun QuickWidgetSettings() {
+    val context = LocalContext.current
+    var manual by rememberSaveable { mutableStateOf(false) }
+    val widgets = (context.applicationContext as dev.sharedledger.LedgerApplication).widgets
+    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Button({ manual = !widgets.requestPin() }) { Text(tr("Add home screen widget")) }
+        if (manual) Text(tr("Touch and hold an empty spot on your home screen, choose Widgets, then add SharedLedger Quick Expense."))
     }
 }

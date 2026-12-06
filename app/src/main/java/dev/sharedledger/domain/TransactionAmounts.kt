@@ -15,10 +15,13 @@ fun transactionAmounts(entry: Entry, selectedCurrency: String): TransactionAmoun
     if (entry.type == EntryType.BALANCE_ADJUSTMENT) return TransactionAmounts(
         MonetaryLine(entry.amount.decimal(), entry.currency), emptyList()
     )
-    if (entry.type == EntryType.TRANSFER) return TransactionAmounts(
-        MonetaryLine(entry.amount.decimal(), entry.currency),
-        listOfNotNull(entry.destinationAmount?.let { MonetaryLine(it.decimal(), requireNotNull(entry.destinationCurrency)) })
-    )
+    if (entry.type == EntryType.TRANSFER) {
+        val sent = MonetaryLine(entry.amount.decimal(), entry.currency)
+        val received = entry.destinationCurrency?.let { currency ->
+            entry.destinationAmount?.let { MonetaryLine(it.decimal(), currency) }
+        }
+        return TransactionAmounts(sent, listOfNotNull(received?.takeUnless(sent::sameValue)))
+    }
     val value = when {
         entry.budgetCurrency == selectedCurrency && entry.budgetAmount != null ->
             MonetaryLine(entry.budgetAmount.decimal(), selectedCurrency, entry.isBudgetApproximate())

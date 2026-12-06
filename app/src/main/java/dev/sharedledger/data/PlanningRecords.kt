@@ -42,8 +42,10 @@ object PlanKind {
     const val ALLOCATION = "allocation"
     const val PAYMENT = "payment"
     const val OCCURRENCE = "occurrence"
-    val all = setOf(TEMPLATE, LIMIT, GOAL, CONTRIBUTION, ALLOCATION, PAYMENT, OCCURRENCE)
-    val children = setOf(CONTRIBUTION, ALLOCATION, OCCURRENCE)
+    const val SHOPPING_LIST = "shopping_list"
+    const val SHOPPING_ITEM = "shopping_item"
+    val all = setOf(TEMPLATE, LIMIT, GOAL, CONTRIBUTION, ALLOCATION, PAYMENT, OCCURRENCE, SHOPPING_LIST, SHOPPING_ITEM)
+    val children = setOf(CONTRIBUTION, ALLOCATION, OCCURRENCE, SHOPPING_ITEM)
 }
 
 @Serializable

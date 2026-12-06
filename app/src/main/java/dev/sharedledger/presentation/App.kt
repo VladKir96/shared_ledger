@@ -203,13 +203,15 @@ fun LedgerApp(vm: LedgerViewModel, link: android.net.Uri? = null, clearLink: () 
                     val templateId = back.arguments?.getString("template")
                     val paymentId = back.arguments?.getString("payment")
                     val due = back.arguments?.getString("due")?.let(LocalDate::parse)
-                    val template = state.ledger.plans.find { it.id == templateId && it.kind == PlanKind.TEMPLATE }?.read<Template>()
+                    val template = if (templateId == null) null else state.budget?.let {
+                        state.ledger.eligibleTemplates(it, type).find { (record, _) -> record.id == templateId }?.second
+                    }
                     val payment = state.ledger.plans.find { it.id == paymentId && it.kind == PlanKind.PAYMENT }?.read<PlannedPayment>()
                     val prefill = template ?: payment?.let { Template(it.name, it.type, it.categoryId, it.accountId.orEmpty(),
                         it.currency, it.amount, it.note) }
                     if ((id == "new" || existing != null) && (templateId == null && paymentId == null || prefill?.type == type)) {
                         EditorScreen(state, vm, type, existing, back.arguments!!.getBoolean("duplicate"),
-                            back.arguments?.getString("feeAccount"), prefill, if (paymentId != null && due != null) paymentId to due else null) {
+                            back.arguments?.getString("feeAccount"), prefill, if (paymentId != null && due != null) paymentId to due else null, templateId = templateId) {
                             nav.popBackStack()
                         }
                     } else Panel { EmptyMessage("Transaction unavailable", "Return to history to review available transactions.") }
@@ -238,38 +240,9 @@ fun LedgerApp(vm: LedgerViewModel, link: android.net.Uri? = null, clearLink: () 
         }
         val adjustment = if (authState == null) state.ledger.adjustments.find { it.id == entryDetails } else null
         if (adjustment != null) BalanceAdjustmentDetails(state, vm, adjustment) { entryDetails = null }
-        if (item != null) AlertDialog(
-            onDismissRequest = { entryDetails = null },
-            title = { Text(state.ledger.categories.find { it.id == item.categoryId }?.name ?: "Transfer") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    val currency = state.budget?.currency ?: item.budgetCurrency
-                    EntryRow(item, state.ledger, currency)
-                    if (item.note.isNotBlank()) Text(item.note)
-                    RecordedExchangeRates(item, currency)
-                    item.destinationAmount?.let { Text("Received ${money(it.decimal(), item.destinationCurrency!!)}") }
-                    item.transferRate?.let { Text("Transfer rate $it") }
-                    state.ledger.members.find { it.userId == item.creator }?.let { Text("Created by ${it.name}") }
-                    if (state.budget?.role != Role.VIEWER && item.currency != item.accountCurrency &&
-                        state.ledger.accounts.any { it.id == item.accountId && !it.archived }) {
-                        TextButton({ entryDetails = null; edit(EntryType.EXPENSE, feeAccount = item.accountId) }) {
-                            Text("Record separate bank fee")
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                if (state.budget?.role != Role.VIEWER) TextButton({ entryDetails = null; edit(item.type, item.id) }) { Text(tr("Edit")) }
-            },
-            dismissButton = {
-                if (state.budget?.role != Role.VIEWER) {
-                    if (item.type != EntryType.TRANSFER) TextButton({ templateEntry = item.id; entryDetails = null }) {
-                        Text(tr("Save as template"))
-                    }
-                    TextButton({ entryDetails = null; edit(item.type, item.id, true) }) { Text(tr("Duplicate")) }
-                }
-                else TextButton({ entryDetails = null }) { Text(tr("Close")) }
-            }
-        )
+        if (item != null) TransactionDetails(item, state, vm, dismiss = { entryDetails = null },
+            edit = { duplicate -> entryDetails = null; edit(item.type, item.id, duplicate) },
+            template = { templateEntry = item.id; entryDetails = null },
+            fee = { entryDetails = null; edit(EntryType.EXPENSE, feeAccount = item.accountId) })
     }
 }

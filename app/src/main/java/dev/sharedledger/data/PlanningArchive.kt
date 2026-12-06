@@ -22,6 +22,8 @@ internal fun PlanningRecord.references(): Map<String, String> = when (kind) {
     PlanKind.OCCURRENCE -> read<PaymentOccurrence>().let {
         listOfNotNull("payment" to it.paymentId, it.entryId?.let { id -> "entry" to id }).toMap()
     }
+    PlanKind.SHOPPING_ITEM -> mapOf("list" to read<ShoppingItem>().listId)
+    PlanKind.SHOPPING_LIST -> emptyMap()
     else -> error("Unknown planning kind")
 }
 
@@ -65,6 +67,10 @@ internal fun PlanningRecord.remapped(
             if (it.status == PaymentStatus.COMPLETED && entry == null) return null
             ledgerJson.encodeToString(it.copy(paymentId = payment, entryId = entry))
         }
+        PlanKind.SHOPPING_LIST -> payload
+        PlanKind.SHOPPING_ITEM -> read<ShoppingItem>().let {
+            ledgerJson.encodeToString(it.copy(listId = plans[it.listId] ?: return null))
+        }
         else -> return null
     }
     return copy(id = newId, budgetId = budget.id, creator = budget.principal,
@@ -81,7 +87,8 @@ internal fun BudgetArchive.validatePlanning() {
         val refs = record.references()
         require(refs["goal"]?.let { parent[it]?.kind == PlanKind.GOAL } != false &&
             refs["payment"]?.let { parent[it]?.kind == PlanKind.PAYMENT } != false &&
-            refs["entry"]?.let { it in entryIds } != false)
+            refs["entry"]?.let { it in entryIds } != false &&
+            refs["list"]?.let { parent[it]?.kind == PlanKind.SHOPPING_LIST && parent[it]?.shared == record.shared } != false)
         refs.values.forEach { require(UUID.fromString(it).toString() == it) }
         fun amount(value: String, currency: String, positive: Boolean = true) {
             currency.validCurrency()
@@ -89,6 +96,11 @@ internal fun BudgetArchive.validatePlanning() {
             require(if (positive) decimal.signum() > 0 else decimal.signum() != 0)
         }
         when (record.kind) {
+            PlanKind.SHOPPING_LIST -> record.read<ShoppingList>().let { it.name.cleanName(); require(it.icon.length <= 64) }
+            PlanKind.SHOPPING_ITEM -> record.read<ShoppingItem>().let {
+                it.name.cleanName()
+                require(it.quantity.length <= 40 && it.unit.length <= 40 && it.note.length <= 2000 && it.order >= 0)
+            }
             PlanKind.TEMPLATE -> record.read<Template>().let {
                 if (it.name.isNotBlank()) it.name.cleanName()
                 it.currency.validCurrency()

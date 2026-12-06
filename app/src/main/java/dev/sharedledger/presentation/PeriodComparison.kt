@@ -29,7 +29,7 @@ private enum class ComparisonSort(val label: String) {
 }
 
 @Composable
-internal fun PeriodComparisonPanel(state: LedgerState) {
+internal fun PeriodComparisonPanel(state: LedgerState, insideSection: Boolean = false) {
     val budget = state.budget ?: return
     val today = LocalDate.now()
     var custom by remember { mutableStateOf(false) }
@@ -39,7 +39,7 @@ internal fun PeriodComparisonPanel(state: LedgerState) {
     var baseline by remember { mutableIntStateOf(1) }
     var sort by remember { mutableStateOf(ComparisonSort.CURRENT) }
     var expanded by remember { mutableStateOf(false) }
-    if (!expanded) {
+    if (!insideSection && !expanded) {
         OutlinedButton({ expanded = true }, Modifier.fillMaxWidth().testTag("open-period-comparison")) { Text(tr("Period comparison")) }
         return
     }
@@ -53,7 +53,7 @@ internal fun PeriodComparisonPanel(state: LedgerState) {
         value = withContext(Dispatchers.Default) { active to compareExpenses(active, entries, filters, names, currency) }
     }
     Panel(Modifier.fillMaxWidth().testTag("period-comparison")) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        if (!insideSection) Row(verticalAlignment = Alignment.CenterVertically) {
             Text(tr("Period comparison"), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
             TextButton({ expanded = false }) { Text(tr("Close")) }
         }

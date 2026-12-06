@@ -218,13 +218,18 @@ class LedgerRepository @Inject constructor(val db: LedgerDatabase, private val r
         if (archive) saveCategory(source.copy(archived = true))
     }
 
-    suspend fun saveEntry(budgetId: String, draft: EntryDraft, existingId: String? = null, allowOlder: Boolean = false) =
+    suspend fun saveEntry(budgetId: String, draft: EntryDraft, existingId: String? = null, allowOlder: Boolean = false, templateId: String? = null) =
         db.withTransaction {
             val budget = writable(budgetId)
             val account = requireNotNull(dao.account(draft.accountId)?.takeIf { it.budgetId == budget.id && it.deletedAt == null }) { "Choose an account." }
             val old = existingId?.let { requireNotNull(dao.entry(it)) { "This transaction is no longer available." } }
             require(old == null || old.budgetId == budget.id && old.deletedAt == null)
             store(budget, prepare(budget, account, draft, old, allowOlder))
+            if (old == null && templateId != null && dao.plan(templateId)?.let {
+                    it.kind == PlanKind.TEMPLATE && it.deletedAt == null && it.visibleIn(budget) && it.read<Template>().type == draft.type
+                } == true) {
+                dao.put(TemplateUsage(budget.id, templatePrincipal(principal.value), templateId, System.currentTimeMillis()))
+            }
             dao.put((dao.preferences() ?: Preferences()).copy(lastAccount = account.id))
         }
 

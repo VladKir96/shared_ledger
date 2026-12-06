@@ -36,7 +36,8 @@ private enum class BudgetInput { RATE, AMOUNT, REFERENCE }
 @Composable
 fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry: Entry?, duplicate: Boolean,
                  feeAccount: String? = null, prefill: Template? = null, payment: Pair<String, LocalDate>? = null,
-                 navigateBack: () -> Unit) {
+                 templateId: String? = null, quick: Boolean = false, defaultAccount: String? = null,
+                 onSaved: (() -> Unit)? = null, heading: String? = null, navigateBack: () -> Unit) {
     val budget = state.budget ?: return
     val editing = entry != null && !duplicate
     val accounts = remember(state.ledger.accounts, entry) {
@@ -48,7 +49,7 @@ fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry
         state.ledger.categories.filter { it.type == type && (!it.archived || it.id == entry?.categoryId) }
             .sortedWith(compareByDescending<Category> { recent[it.id] ?: 0 }.thenBy { it.order })
     }
-    var accountId by rememberSaveable { mutableStateOf(entry?.accountId ?: prefill?.accountId ?: feeAccount ?: state.preferences.lastAccount
+    var accountId by rememberSaveable { mutableStateOf(entry?.accountId ?: prefill?.accountId ?: feeAccount ?: defaultAccount?.takeIf { id -> accounts.any { it.id == id } } ?: state.preferences.lastAccount
         ?.takeIf { last -> accounts.any { it.id == last } } ?: accounts.firstOrNull()?.id) }
     if (accounts.none { it.id == accountId }) accountId = if (prefill == null) accounts.firstOrNull()?.id else null
     val account = accounts.find { it.id == accountId }
@@ -76,7 +77,8 @@ fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val amountFocus = remember { FocusRequester() }
-    var focusAmount by rememberSaveable { mutableStateOf(prefill != null && prefill.amount == null) }
+    var selectedTemplate by rememberSaveable { mutableStateOf(templateId) }
+    var focusAmount by rememberSaveable { mutableStateOf((quick || prefill != null) && prefill?.amount == null) }
     LaunchedEffect(focusAmount) {
         if (focusAmount) {
             amountFocus.requestFocus()
@@ -196,9 +198,9 @@ fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry
         val draft = EntryDraft(type, amount, date, selectedAccount.id, categoryId, currency, note, payer,
             destinationId, receivedAmount, accountRate, budgetValuation,
             validEntered.takeIf { pair != null && enteredAmount != null }, bankConfirmed && pair != null)
-        vm.execute("Transaction saved", navigateBack) {
+        vm.execute("Transaction saved".takeIf { onSaved == null }, onSaved ?: navigateBack) {
             val offline = !vm.rateNetwork.available() && date <= LocalDate.now()
-            if (payment == null) vm.repository.saveEntry(budget.id, draft, entry?.id.takeIf { editing }, offline)
+            if (payment == null) vm.repository.saveEntry(budget.id, draft, entry?.id.takeIf { editing }, offline, selectedTemplate)
             else vm.planning.complete(budget.id, payment.first, payment.second, draft, offline)
         }
     }
@@ -206,21 +208,21 @@ fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(navigateBack) { Icon(Icons.Outlined.ArrowBack, "Back") }
-            Text(tr((if (editing) "Edit " else "New ") + type.label().lowercase()), Modifier.weight(1f),
-                style = MaterialTheme.typography.headlineSmall)
+            Column(Modifier.weight(1f)) {
+                Text(tr((if (editing) "Edit " else "New ") + type.label().lowercase()), style = MaterialTheme.typography.headlineSmall)
+                heading?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
             if (editing && allowed) IconButton({ delete = true }, enabled = !busy) { Icon(Icons.Outlined.DeleteOutline, "Delete transaction") }
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (entry == null && payment == null && type != EntryType.TRANSFER) {
-                TemplateShortcut(state.copy(ledger = state.ledger.copy(plans = state.ledger.plans.filter {
-                    it.kind == PlanKind.TEMPLATE && it.read<Template>().type == type
-                })), type) { _, template ->
+            if (entry == null && payment == null && type.isCashFlow && !quick) {
+                RecentTemplates(state, vm, type) { id, template ->
+                    selectedTemplate = id
                     accountId = template.accountId.takeIf { id -> accounts.any { it.id == id } }
                     categoryId = template.categoryId.takeIf { id -> categories.any { it.id == id } }
                     currencyOverride = template.currency
                     amountText = template.amount.orEmpty()
-                    dateText = LocalDate.now().toString()
                     note = template.note
                     manualAccount = ""
                     clearBudgetInput()

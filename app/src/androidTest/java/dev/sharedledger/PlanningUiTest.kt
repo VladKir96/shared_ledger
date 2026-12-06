@@ -78,8 +78,8 @@ class PlanningUiTest {
             capture("payment-calendar.png")
 
             ui.onNodeWithText("Analytics").performClick()
-            ui.onNodeWithTag("analytics-list").performScrollToNode(hasTestTag("open-period-comparison"))
-            ui.onNodeWithTag("open-period-comparison").performClick()
+            ui.onNodeWithTag("analytics-list").performScrollToNode(hasTestTag("analytics-section-Period comparison"))
+            ui.onNodeWithTag("analytics-section-Period comparison").performClick()
             waitFor("Cumulative spending")
             ui.onNodeWithTag("analytics-list").performScrollToNode(hasTestTag("period-comparison"))
             capture("expense-comparison.png")

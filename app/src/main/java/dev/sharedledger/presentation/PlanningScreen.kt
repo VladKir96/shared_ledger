@@ -9,6 +9,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.EventNote
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.PieChart
+import androidx.compose.material.icons.outlined.ShoppingBasket
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -29,12 +30,13 @@ internal fun PlanningScreen(
     var screen by rememberSaveable { mutableStateOf("") }
     BackHandler(screen.isNotEmpty()) { screen = "" }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (screen != "Shopping lists") Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (screen.isNotEmpty()) IconButton({ screen = "" }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("Back")) }
             Text(tr(screen.ifEmpty { "Planning" }), style = MaterialTheme.typography.headlineSmall)
         }
         when (screen) {
             "Spending limits" -> LimitsScreen(state, vm, onLimit)
+            "Shopping lists" -> ShoppingScreen(state, vm) { screen = "" }
             "Savings goals" -> GoalsScreen(state, vm)
             "Payment calendar" -> PaymentsScreen(state, vm, complete = onPayment)
             else -> Column(Modifier.padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -42,6 +44,7 @@ internal fun PlanningScreen(
                 if (budget != null) Select("Budget", budget, state.budgets, { it.name }, Modifier.fillMaxWidth()) { vm.select(it.id) }
                 Panel {
                     SettingsLink("Spending limits", "Track category spending", Icons.Outlined.PieChart) { screen = it }
+                    SettingsLink("Shopping lists", "Personal and shared checklists", Icons.Outlined.ShoppingBasket) { screen = it }
                     SettingsLink("Savings goals", "Track savings allocations", Icons.Outlined.Flag) { screen = it }
                     SettingsLink("Payment calendar", "Review scheduled income and expenses", Icons.Outlined.EventNote) { screen = it }
                 }

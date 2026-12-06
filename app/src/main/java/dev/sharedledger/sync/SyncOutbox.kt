@@ -14,6 +14,14 @@ internal fun PendingChange.deletesEntry(body: JsonObject? = payload()): Boolean 
 
 internal val PendingChange.key get() = kind to recordId
 
+internal val shoppingKinds = setOf(dev.sharedledger.data.PlanKind.SHOPPING_LIST, dev.sharedledger.data.PlanKind.SHOPPING_ITEM)
+internal fun PendingChange.isShopping(): Boolean = kind == "planning" && payload()?.string("kind") in shoppingKinds
+internal fun PendingChange.isShoppingItem(): Boolean = kind == "planning" &&
+    payload()?.string("kind") == dev.sharedledger.data.PlanKind.SHOPPING_ITEM
+internal fun PendingChange.deletesShopping(): Boolean = kind == "planning" && payload()?.let {
+    it.string("kind") in shoppingKinds && it.string("deletedAt") != null
+} == true
+
 internal fun PendingChange.isGoalAllocation(): Boolean =
     kind == "planning" && payload()?.string("kind") == dev.sharedledger.data.PlanKind.ALLOCATION
 
@@ -24,7 +32,7 @@ internal fun PendingChange.dependencies(body: JsonObject): List<Pair<String, Str
         val item = body.string("payload")?.let { runCatching { ledgerJson.parseToJsonElement(it) as? JsonObject }.getOrNull() }
         if (item != null) for ((dependency, field) in listOf(
             "account" to "accountId", "category" to "categoryId", "entry" to "entryId",
-            "planning" to "goalId", "planning" to "paymentId", "planning" to "replaces"
+            "planning" to "goalId", "planning" to "paymentId", "planning" to "replaces", "planning" to "listId"
         )) {
             item.string(field)?.let { add(dependency to it) }
         }

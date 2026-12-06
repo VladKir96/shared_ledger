@@ -22,6 +22,7 @@ import dev.sharedledger.sync.Invitation
 import dev.sharedledger.sync.failureMessage
 import dev.sharedledger.sync.failureTitle
 import dev.sharedledger.sync.isGoalAllocation
+import dev.sharedledger.sync.isShopping
 import dev.sharedledger.sync.string
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
@@ -264,9 +265,9 @@ fun CloudSettings(state: LedgerState, vm: LedgerViewModel, onBudgetJoined: () ->
                 }
             }, confirmButton = {
                 TextButton({ vm.execute("Conflict resolved", { conflict = null }) { vm.sync.resolve(change, false) } },
-                    enabled = change.remoteBody != null || change.kind == "adjustment") { Text(tr("Use server version")) }
+                    enabled = change.remoteBody != null || change.kind == "adjustment" || change.isShopping()) { Text(tr("Use server version")) }
             }, dismissButton = {
-                if (change.kind != "adjustment" && (role == Role.OWNER || role == Role.EDITOR && change.kind in listOf("entry", "rule")))
+                if (change.kind != "adjustment" && (role == Role.OWNER || role == Role.EDITOR && (change.kind in listOf("entry", "rule") || change.isShopping())))
                     TextButton({ vm.execute("Change queued", { conflict = null }) { vm.sync.resolve(change, true); vm.sync.synchronize() } }) { Text(tr("Keep mine")) }
             })
     }
@@ -274,6 +275,11 @@ fun CloudSettings(state: LedgerState, vm: LedgerViewModel, onBudgetJoined: () ->
 
 private fun changeSummary(body: String): String {
     val objectBody = ledgerJson.parseToJsonElement(body) as kotlinx.serialization.json.JsonObject
+    if (objectBody.string("kind") in setOf(PlanKind.SHOPPING_LIST, PlanKind.SHOPPING_ITEM)) {
+        val value = objectBody.string("payload")?.let { ledgerJson.parseToJsonElement(it) as? kotlinx.serialization.json.JsonObject }
+        return listOf("name", "quantity", "unit", "note", "checked", "archived", "order")
+            .mapNotNull { key -> value?.string(key)?.takeIf(String::isNotBlank)?.let { "$key · $it" } }.joinToString("\n")
+    }
     return listOf("name", "type", "date", "currency", "amount", "note", "opening", "frequency", "start", "active", "archived",
         "accountId", "categoryId", "payer", "deletedAt").mapNotNull { key ->
         objectBody.string(key)?.takeIf { it.isNotBlank() }?.let { value ->

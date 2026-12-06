@@ -27,9 +27,10 @@ private fun LedgerState.templates(): List<Pair<PlanningRecord, Template>> =
 @Composable
 internal fun TemplateShortcut(state: LedgerState, type: EntryType, onUse: (String, Template) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    val items = state.templates().sortedWith(compareByDescending<Pair<PlanningRecord, Template>> { it.second.type == type }
+    val budget = state.budget ?: return
+    val items = listOf(EntryType.EXPENSE, EntryType.INCOME).flatMap { state.ledger.eligibleTemplates(budget, it) }.sortedWith(compareByDescending<Pair<PlanningRecord, Template>> { it.second.type == type }
         .thenByDescending { it.second.favorite }.thenBy { it.second.order })
-    if (items.isEmpty() || state.budget?.role == Role.VIEWER) return
+    if (items.isEmpty() || budget.role == Role.VIEWER) return
     TextButton({ open = true }, Modifier.testTag("template-shortcut")) { Text(tr("Templates")) }
     if (open) AlertDialog(onDismissRequest = { open = false }, title = { Text(tr("Templates")) }, text = {
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {

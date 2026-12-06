@@ -1,0 +1,5 @@
+<resources>
+    <color name="quick_widget_label">#173628</color>
+    <color name="quick_widget_surface">#F2F7EE</color>
+    <color name="quick_widget_action">#DAEDE0</color>
+</resources>

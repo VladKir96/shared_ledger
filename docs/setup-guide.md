@@ -536,6 +536,30 @@ Open **Planning** and choose a budget.
 - **Payment calendar.** Add an expense or income and set a schedule, optional reminder, and optional member assignment. A monthly payment scheduled on the 31st falls on the last day of shorter months and returns to the 31st when available. Choose **Agenda** or **Calendar** and filter by member, type, or status. Existing recurring transactions also appear. To settle an occurrence, mark it paid or received and confirm the normal editor, or link an existing transaction. A completed occurrence uses one ledger entry. You can also skip or cancel an occurrence without creating an entry.
 - **Permissions.** Owners and Editors can write planning records. Viewers can read shared records. Templates, goals, and planned payments have a privacy toggle in connected budgets. Personal plans remain visible to their creator, including on their other signed-in devices. Unconnected budgets keep their plans on the device.
 
+### Shopping lists
+
+Open **Planning → Shopping lists → New shopping list**. Enable **Share with budget members** when creating a list in a connected shared budget. Owners and Editors can manage shared lists and products. Viewers can read shared lists, and personal lists are visible only to their creators.
+
+Type a product name or paste one product per line, then tap **Add**. Tap the checkbox to mark a product as purchased. Use the product menu for quantity, unit, notes, or ordering. Use the list menu to archive it, clear purchased products, or uncheck them. Checklists work offline and are included in native JSON backups. Shopping activity does not create financial transactions or push alerts.
+
+For connected budgets, apply `202612060001_shopping_lists.sql` before testing synchronization. From the repository root, replace `YOUR_PROJECT_REF` with your hosted project's reference. Review the dry run before applying pending migrations. Shopping uses the existing sync service and requires no Edge Function deployment.
+
+```bash
+supabase link --project-ref YOUR_PROJECT_REF
+supabase migration list --remote
+supabase db push --remote --dry-run --skip-vault
+supabase db push --remote --skip-vault
+supabase migration list --remote
+```
+
+Install the updated app on both devices and sign in as two members of the same shared budget. As the Owner, create a shared list and add Milk and Bread. As an Editor, check Milk, then verify that the check appears on the Owner's device after sync. Repeat while the Editor is offline, then reconnect. Check that a Viewer can read the list and that removing that member revokes access. Create a personal list as the Owner and verify that it stays absent from the Editor's lists and exports. Use **Settings → Cloud sync → Sync now** if needed.
+
+### Quick Expense widget
+
+In SharedLedger, open **Settings → Add home screen widget**. If your launcher does not pin widgets from apps, touch and hold an empty space on the Android home screen and choose **Widgets → SharedLedger → Quick Expense**. Select a budget and, optionally, an account. Recent templates are shown by default. You can choose favorites instead and opt in to showing template amounts. Resize the widget to fit more templates. Each widget keeps its own budget and settings, even when you switch budgets in the app.
+
+Tap **New expense** to open the amount field, or tap a template to start with its saved fields. Review the entry and tap **Save** to record it. **All templates** opens the expense templates available in that widget’s budget. The widget uses the cached budget and templates offline. It hides content once SharedLedger detects that the budget is inaccessible.
+
 ### Allocate account funds to a savings goal
 
 SharedLedger uses the latest reference rate to estimate progress in the goal’s currency. Previously cached quotes work offline. The allocation keeps its original account currency and amount. **Other allocations** includes amounts pledged from that account across goals, including the combined total for private goals. Goal names and individual amounts stay private. For cross-device checks, the allocation uses the account balance through the current UTC ledger date.
@@ -556,7 +580,7 @@ Update all devices that use shared savings goals. If two devices allocate the sa
 
 ### Compare expense periods
 
-In **Analytics**, scroll to **Period comparison**. The automatic comparison uses the selected date filter and the preceding period. For a period in progress, each line covers the same number of elapsed days where possible. Turn on **Compare full historical periods** to use the entire previous period. For custom analysis, select an initial range and up to three comparison ranges, then choose the baseline.
+In **Analytics**, expand **Period comparison**. The automatic comparison uses the selected date filter and the preceding period. For a period in progress, each line covers the same number of elapsed days where possible. Turn on **Compare full historical periods** to use the entire previous period. For custom analysis, select an initial range and up to three comparison ranges, then choose the baseline.
 
 The totals show known expenses and per-day averages. The comparison uses current filters and recorded budget-currency amounts. Transfers and deleted transactions are excluded. A zero baseline with new spending is labeled **New spending**. Pending conversions are flagged. The cumulative chart aligns series by days elapsed and groups long histories into larger buckets while keeping exact totals. Category rows can be sorted by absolute or percentage change.
 

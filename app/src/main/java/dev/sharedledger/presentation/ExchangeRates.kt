@@ -124,27 +124,45 @@ fun bankRateText(original: BigDecimal, account: BigDecimal, base: String, target
 fun RecordedExchangeRates(entry: Entry, currency: String) {
     if (entry.type == EntryType.TRANSFER) return
     val primary = transactionAmounts(entry, currency).primary
-    Text("Budget amount · " + (primary?.let { (if (it.approximate) "≈ " else "") + money(it.value, it.currency) } ?: "Pending ($currency)"))
-    Text("Original amount · ${money(entry.amount.decimal(), entry.currency)}")
-    val leg = if (entry.type == EntryType.INCOME) "Account credit" else "Account debit"
-    Text("$leg · " + (entry.accountAmount?.let { money(it.decimal(), entry.accountCurrency) } ?: "Pending (${entry.accountCurrency})"))
+    fun confirmationDate(stamp: Long) = Instant.ofEpochMilli(stamp).atZone(ZoneId.systemDefault()).toLocalDate().shortDate()
+    val pending = tr("Conversion pending")
+    val leg = tr(if (entry.type == EntryType.INCOME) "Account credit" else "Account debit")
+    if (entry.currency != currency || entry.currency != entry.accountCurrency) {
+        Text(tr("Budget amount") + " · " +
+            (primary?.let { (if (it.approximate) "≈ " else "") + money(it.value, it.currency) } ?: "$pending ($currency)"))
+        if (entry.currency != currency) Text("${tr("Original amount")} · ${money(entry.amount.decimal(), entry.currency)}")
+        if (entry.currency != entry.accountCurrency)
+            Text("$leg · " + (entry.accountAmount?.let { money(it.decimal(), entry.accountCurrency) } ?: "$pending (${entry.accountCurrency})"))
+    }
     val bank = entry.bankConversion
     if (entry.currency != entry.accountCurrency) {
         if (bank != null) {
-            Text(bankSourceLabel(bank.source, entry.accountRateDate, bank.priorBankConfirmationAt), style = MaterialTheme.typography.bodySmall)
+            Text("${tr("Rate source")} · ${tr(bankSourceLabel(bank.source))}", style = MaterialTheme.typography.bodySmall)
             entry.accountAmount?.decimal()?.takeIf { it.signum() > 0 }?.let {
-                Text("Effective account rate · " + bankRateText(entry.amount.decimal(), it, entry.currency, entry.accountCurrency, true))
+                Text("${tr("Effective account rate")} · " + bankRateText(entry.amount.decimal(), it, entry.currency, entry.accountCurrency, true))
             }
-            bank.reference?.let { Text("Bank reference · 1 ${entry.currency} = ${it.value} ${entry.accountCurrency} · ${it.date} · ${it.source}",
+            bank.reference?.let { Text("${tr("Bank reference")} · 1 ${entry.currency} = ${it.value} ${entry.accountCurrency} · ${it.date} · ${it.source}",
                 style = MaterialTheme.typography.bodySmall) }
-        } else entry.accountRateSource?.let { Text("Recorded account rate · $it · ${entry.accountRateDate.orEmpty()}",
-            style = MaterialTheme.typography.bodySmall) }
+            if (bank.source == BankSource.BANK_STALE)
+                entry.accountRate?.let { Text("${tr("Last confirmed bank rate")} · 1 ${entry.currency} = $it ${entry.accountCurrency}",
+                    style = MaterialTheme.typography.bodySmall) }
+            (bank.confirmedAt ?: bank.priorBankConfirmationAt)?.let {
+                Text("${tr("Rate confirmation date")} · ${confirmationDate(it)}", style = MaterialTheme.typography.bodySmall)
+            }
+        } else entry.accountRateSource?.let {
+            val rate = entry.accountRate?.let { value -> "1 ${entry.currency} = $value ${entry.accountCurrency} · " }.orEmpty()
+            Text("${tr("Recorded account rate")} · $rate${tr(it)} · ${entry.accountRateDate.orEmpty()}",
+                style = MaterialTheme.typography.bodySmall)
+        }
     }
     if (entry.currency != entry.budgetCurrency && entry.budgetRate != null) {
-        Text("Budget valuation rate · 1 ${entry.currency} = ${entry.budgetRate} ${entry.budgetCurrency}",
+        Text("${tr("Budget valuation rate")} · 1 ${entry.currency} = ${entry.budgetRate} ${entry.budgetCurrency}",
             style = MaterialTheme.typography.bodySmall)
-        Text("Rate source · ${entry.budgetRateSource?.let(::budgetRateLabel).orEmpty()} · ${entry.budgetRateDate.orEmpty()}",
+        Text("${tr("Rate source")} · ${entry.budgetRateSource?.let { tr(budgetRateLabel(it)) }.orEmpty()} · ${entry.budgetRateDate.orEmpty()}",
             style = MaterialTheme.typography.bodySmall)
+        entry.budgetRateConfirmedAt?.let {
+            Text("${tr("Rate confirmation date")} · ${confirmationDate(it)}", style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 

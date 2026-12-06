@@ -120,7 +120,8 @@ class SyncEngine internal constructor(
 
     private suspend fun pushPending(session: Session) {
         val (allocations, ordinary) = scopedPending(session.userId).partition(PendingChange::isGoalAllocation)
-        val queue = ordinary + allocations.sortedBy { it.payload()?.string("updatedAt")?.toLongOrNull() ?: 0L }
+        val (shoppingItems, parentsAndOther) = ordinary.partition(PendingChange::isShoppingItem)
+        val queue = parentsAndOther + shoppingItems + allocations.sortedBy { it.payload()?.string("updatedAt")?.toLongOrNull() ?: 0L }
         val outstanding = queue.associateBy { it.key }.toMutableMap()
         val splitImports = hashSetOf<String>()
         var index = 0
@@ -197,7 +198,7 @@ class SyncEngine internal constructor(
                     dao.removeAdjustment(current.recordId)
                     dao.put(current.copy(remoteVersion = 0, failure = null, principal = session.userId))
                 }
-                if (current.isGoalAllocation() && failure == SyncFailure.PERMISSION && current.baseVersion == 0L) {
+                if ((current.isGoalAllocation() || current.isShopping()) && failure == SyncFailure.PERMISSION && current.baseVersion == 0L) {
                     dao.removePlan(current.recordId)
                     dao.put(current.copy(remoteVersion = 0, failure = null, principal = session.userId))
                 }
@@ -219,7 +220,7 @@ class SyncEngine internal constructor(
         api.rpc("ledger_manifest", session.access)
     }
 
-    private fun PendingChange.isImportCreation() = imported && baseVersion == 0L && kind != "budget" && !deletesEntry()
+    private fun PendingChange.isImportCreation() = imported && baseVersion == 0L && kind != "budget" && !deletesEntry() && !isShopping()
 
     private suspend fun pushImport(session: Session, batch: List<PendingChange>): Int {
         val result = api.rpc("ledger_import_batch", session.access, buildJsonObject {
@@ -252,7 +253,7 @@ class SyncEngine internal constructor(
         val budget = dao.budget(sent.budgetId) ?: return@withTransaction
         val response = result.string("status")
         check(response == "ok" || response == "conflict")
-        if (record?.isEntryTombstone() == true) {
+        if (record?.isWinningTombstone() == true) {
             saveRemote(session, budget.role, record)
             dao.removePending(sent.kind, sent.recordId)
         } else if (response == "ok") {
@@ -261,7 +262,10 @@ class SyncEngine internal constructor(
                 if (record != null) saveRemote(session, budget.role, record)
                 dao.removePending(sent.kind, sent.recordId)
             } else dao.put(current.copy(baseVersion = version, remoteVersion = null, remoteBody = null))
-        } else if (current.kind == "adjustment" || current.isGoalAllocation()) {
+        } else if (current.deletesShopping() && budget.role != Role.VIEWER) {
+            dao.put(RemoteVersion(sent.kind, sent.recordId, sent.budgetId, version))
+            dao.put(current.copy(baseVersion = version, remoteVersion = null, remoteBody = null, failure = null))
+        } else if (current.kind == "adjustment" || current.isGoalAllocation() || current.isShopping()) {
             if (record != null) saveRemote(session, budget.role, record)
             else if (current.kind == "adjustment") dao.removeAdjustment(current.recordId)
             else dao.removePlan(current.recordId)
@@ -277,7 +281,7 @@ class SyncEngine internal constructor(
         }
     }
 
-    private fun RemoteRecord.isEntryTombstone() = kind == "entry" && body.string("deletedAt") != null
+    private fun RemoteRecord.isWinningTombstone() = body.string("deletedAt") != null && (kind == "entry" || kind == "planning" && body.string("kind") in shoppingKinds)
 
     private suspend fun pull(session: Session): String? {
         val manifest: List<ManifestItem> = ledgerJson.decodeFromJsonElement(api.rpc("ledger_manifest", session.access))
@@ -329,18 +333,18 @@ class SyncEngine internal constructor(
                     val recordId = remote.body.string("id") ?: error("Missing id")
                     val local = dao.pending(remote.kind, recordId)?.takeIf { it.principal == null || it.principal == session.userId }
                     if (local == null) saveRemote(session, role, remote)
-                    else if (remote.isEntryTombstone() || local.operationId == remote.operation) {
+                    else if (remote.isWinningTombstone() || local.operationId == remote.operation) {
                         saveRemote(session, role, remote)
                         dao.removePending(local.kind, local.recordId)
-                    } else if (local.deletesEntry()) {
-                        // A pending local deletion keeps the entry hidden over an active snapshot.
+                    } else if (local.deletesEntry() || local.deletesShopping() && role != Role.VIEWER) {
+                        // Keep a pending local deletion hidden over an active snapshot.
                         continue
                     } else if (remote.kind == "budget" && previous == null) {
                         saveRemote(session, role, remote)
                     } else if (local.rateOnly && (local.baseVersion != remote.version || role == Role.VIEWER)) {
                         saveRemote(session, role, remote)
                         dao.removePending(local.kind, local.recordId)
-                    } else if ((local.kind == "adjustment" || local.isGoalAllocation()) &&
+                    } else if ((local.kind == "adjustment" || local.isGoalAllocation() || local.isShopping()) &&
                         (local.remoteVersion != null || local.baseVersion != remote.version || role == Role.VIEWER)) {
                         saveRemote(session, role, remote)
                         dao.put(local.copy(remoteVersion = remote.version, remoteBody = remote.body.toString(), failure = null))
@@ -414,7 +418,7 @@ class SyncEngine internal constructor(
                 val body = current.remoteBody?.let { ledgerJson.parseToJsonElement(it).jsonObject }
                 if (body != null) saveRemote(session, budget.role, RemoteRecord(change.kind, version, body))
                 else if (current.kind == "adjustment") dao.removeAdjustment(current.recordId)
-                else if (current.isGoalAllocation()) dao.removePlan(current.recordId)
+                else if (current.isGoalAllocation() || current.isShopping()) dao.removePlan(current.recordId)
                 else throw CloudError(409, "A server copy is unavailable. Retry synchronization.")
                 dao.removePending(change.kind, change.recordId)
             }

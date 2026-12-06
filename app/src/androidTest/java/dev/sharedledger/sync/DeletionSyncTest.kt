@@ -284,6 +284,59 @@ class DeletionSyncTest {
         }
     }
 
+    @Test fun twoSignedInClientsSyncIndividualShoppingItemsAndRevokeAccess() = runBlocking {
+        val server = Server()
+        Client(server, OWNER, Room.inMemoryDatabaseBuilder(context, LedgerDatabase::class.java).build()).use { owner ->
+            Client(server, EDITOR, Room.inMemoryDatabaseBuilder(context, LedgerDatabase::class.java).build()).use { editor ->
+                assertTrue(owner.sync.synchronize())
+                assertTrue(editor.sync.synchronize())
+                val ownerShop = Shopping(owner.repo)
+                val editorShop = Shopping(editor.repo)
+                val shared = id()
+                val personal = id()
+                ownerShop.saveList(BUDGET, shared, ShoppingList("Groceries"), true)
+                ownerShop.saveList(BUDGET, personal, ShoppingList("Private supplies"), false)
+                ownerShop.addProducts(BUDGET, shared, "Milk\nBread")
+                ownerShop.addProducts(BUDGET, personal, "Tea")
+                assertTrue(owner.sync.synchronize())
+                assertTrue(owner.dao.pending().isEmpty())
+                assertTrue(editor.sync.synchronize())
+                val items = shoppingItems(editor.dao.planning(BUDGET), shared)
+                assertEquals(listOf("Milk", "Bread"), items.map { it.second.name })
+                assertNull(editor.dao.plan(personal))
+                val milk = items.first().first.id
+                val bread = items.last().first.id
+
+                server.offline.add(EDITOR)
+                editorShop.check(BUDGET, milk, true)
+                assertFalse(editor.sync.synchronize())
+                assertTrue(editor.dao.plan(milk)!!.read<ShoppingItem>().checked)
+                assertFalse(owner.dao.plan(milk)!!.read<ShoppingItem>().checked)
+                ownerShop.editItem(BUDGET, bread, "Sourdough", "1", "loaf", "")
+                assertTrue(owner.sync.synchronize())
+                server.offline.remove(EDITOR)
+                assertTrue(editor.sync.synchronize())
+                assertTrue(owner.sync.synchronize())
+                assertTrue(owner.dao.plan(milk)!!.read<ShoppingItem>().checked)
+                assertEquals("Sourdough", editor.dao.plan(bread)!!.read<ShoppingItem>().name)
+                assertEquals(2, shoppingItems(owner.dao.planning(BUDGET), shared).size)
+
+                editorShop.editItem(BUDGET, milk, "Whole milk", "", "", "")
+                ownerShop.removeItem(BUDGET, milk)
+                assertTrue(owner.sync.synchronize())
+                assertTrue(editor.sync.synchronize())
+                assertNotNull(editor.dao.plan(milk)?.deletedAt)
+                assertTrue(editor.dao.pending().isEmpty())
+                assertEquals(BigDecimal("21.5"), owner.usdBalance())
+
+                server.revoked.add(EDITOR)
+                assertTrue(editor.sync.synchronize())
+                assertNull(editor.dao.budget(BUDGET))
+                assertTrue(editor.dao.planning(BUDGET).isEmpty())
+            }
+        }
+    }
+
     @Test fun migrationScopesPreviouslyQueuedDeletionsWithoutChangingTheirPayload() {
         val body = """{"deletedAt":1795220000000,"accountAmount":"21.50"}"""
         val name = "outbox-upgrade"

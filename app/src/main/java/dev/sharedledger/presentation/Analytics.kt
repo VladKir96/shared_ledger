@@ -8,6 +8,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material3.*
+import androidx.compose.material.icons.outlined.AccountBalance
+import androidx.compose.material.icons.outlined.PieChart
+import androidx.compose.material.icons.automirrored.outlined.ShowChart
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -18,7 +25,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.sharedledger.data.Entry
 import dev.sharedledger.data.categoryColors
@@ -47,6 +53,7 @@ private val historySelectionSaver = Saver<Set<String>?, ArrayList<String>>(
 @Composable
 fun AnalyticsScreen(state: LedgerState, vm: LedgerViewModel, drill: (EntryType, String?) -> Unit) {
     val budget = state.budget ?: return
+    val expanded by vm.analyticsSections.collectAsState()
     val entries = state.entries
     val accounts = state.ledger.accounts
     val categories = state.ledger.categories
@@ -116,13 +123,15 @@ fun AnalyticsScreen(state: LedgerState, vm: LedgerViewModel, drill: (EntryType, 
                 Select("Member filter", state.filters.payer, listOf(null) + members.keys, { members[it] ?: "All members" },
                     Modifier.weight(1f)) { vm.filters.value = state.filters.copy(payer = it) }
             }
+            Select("Category filter", state.filters.category, listOf(null) + names.keys, { names[it] ?: "All categories" },
+                Modifier.fillMaxWidth()) { vm.filters.value = state.filters.copy(category = it) }
         }
         item { Panel(Modifier.fillMaxWidth()) {
             Text(tr("Period summary"), style = MaterialTheme.typography.titleLarge)
             Measure(tr("Income"), valuationMoney(state.totals.income, currency, state.totals.approximateIncome))
             Measure(tr("Expenses"), valuationMoney(state.totals.expenses, currency, state.totals.approximateExpenses))
             Measure(tr("Net cash flow"), valuationMoney(state.totals.net, currency, state.totals.approximate))
-            if (state.totals.approximate) Text("Charts include estimated budget conversions.", style = MaterialTheme.typography.bodySmall)
+            if (state.totals.approximate) Text(tr("Charts include estimated budget conversions."), style = MaterialTheme.typography.bodySmall)
             report?.let {
                 Measure(tr("Average daily expenses"), valuationMoney(it.averageDay, currency, state.totals.approximateExpenses))
                 Measure(tr("Average monthly expenses"), valuationMoney(it.averageMonth, currency, state.totals.approximateExpenses))
@@ -136,16 +145,42 @@ fun AnalyticsScreen(state: LedgerState, vm: LedgerViewModel, drill: (EntryType, 
             }
             if (state.totals.pending > 0) Text("Partial totals · ${state.totals.pending} missing conversions", color = MaterialTheme.colorScheme.error)
         } }
-        item { Distribution(entries, currency, categories, drill) }
-        report?.let {
-            item { ChartPanel(tr("Expense trends"), it.trends, currency) }
-            item { ChartPanel(tr("Income vs. expenses"), it.months, currency, comparisons = true) }
-            if (members.isNotEmpty()) item { Ranked(tr("Member contributions"), it.memberSpend, currency) }
-            item { Ranked(tr("Spending by account"), it.accountSpend, currency) }
+        val breakdown = "Breakdown"
+        val trends = "Expense trends"
+        val balances = "Account balances"
+        val comparison = "Period comparison"
+        item("section-breakdown") { AnalyticsHeader(breakdown, Icons.Outlined.PieChart, breakdown in expanded, vm) }
+        if (breakdown in expanded) {
+            item { Distribution(entries, currency, categories, drill) }
+            report?.let {
+                if (members.isNotEmpty()) item { Ranked(tr("Member contributions"), it.memberSpend, currency) }
+                item { Ranked(tr("Spending by account"), it.accountSpend, currency) }
+            }
         }
-        item("account-history") { AccountHistoryPanel(state) }
-        item("category-history") { CategoryHistoryPanel(state, currency) }
-        item("period-comparison") { PeriodComparisonPanel(state) }
+        item("section-trends") { AnalyticsHeader(trends, Icons.AutoMirrored.Outlined.ShowChart, trends in expanded, vm) }
+        if (trends in expanded) {
+            report?.let {
+                item { ChartPanel(tr("Expense trends"), it.trends, currency) }
+                item { ChartPanel(tr("Income vs. expenses"), it.months, currency, comparisons = true) }
+            }
+            item("category-history") { CategoryHistoryPanel(state, currency) }
+        }
+        item("section-balances") { AnalyticsHeader(balances, Icons.Outlined.AccountBalance, balances in expanded, vm) }
+        if (balances in expanded) item("account-history") { AccountHistoryPanel(state) }
+        item("section-comparison") { AnalyticsHeader(comparison, Icons.Outlined.BarChart, comparison in expanded, vm) }
+        if (comparison in expanded) item("period-comparison") { PeriodComparisonPanel(state, insideSection = true) }
+    }
+}
+
+@Composable
+private fun AnalyticsHeader(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, open: Boolean, vm: LedgerViewModel) {
+    val description = tr(if (open) "Expanded" else "Collapsed")
+    OutlinedButton({ vm.toggleAnalyticsSection(title) }, Modifier.fillMaxWidth().testTag("analytics-section-$title")
+        .semantics { stateDescription = description }) {
+        Icon(icon, null)
+        Spacer(Modifier.width(8.dp))
+        Text(tr(title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
     }
 }
 

@@ -13,9 +13,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -132,33 +134,59 @@ fun PeriodControl(period: Period, onPeriod: (Period) -> Unit, extended: Boolean 
 }
 
 @Composable
-fun EntryRow(entry: Entry, ledger: Ledger, budgetCurrency: String = entry.budgetCurrency, onClick: (() -> Unit)? = null) {
+fun EntryRow(entry: Entry, ledger: Ledger, budgetCurrency: String = entry.budgetCurrency, accountStatus: String? = null, onClick: (() -> Unit)? = null) {
     val category = ledger.categories.find { it.id == entry.categoryId }
     val account = ledger.accounts.find { it.id == entry.accountId }
     val dest = ledger.accounts.find { it.id == entry.destinationId }
-    val payer = ledger.members.find { it.userId == entry.payer }?.name
+    val payer = (ledger.members.find { it.userId == entry.payer } ?: ledger.members.find { it.userId == entry.creator })?.name
     val isTransfer = entry.type == EntryType.TRANSFER
     val isAdjustment = entry.type == EntryType.BALANCE_ADJUSTMENT
     val interaction = if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)
-    Row(Modifier.fillMaxWidth().then(interaction).padding(vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        CategoryMark(category?.icon ?: when {
-            isAdjustment -> "adjustment"
-            isTransfer -> "transfer"
-            else -> "more"
-        }, category?.color ?: 0xFF719681)
-        Column(Modifier.weight(1f)) {
-            Text(category?.name ?: tr(when { isAdjustment -> "Balance adjustment"; isTransfer -> "Transfer"; else -> "Uncategorized" }), fontWeight = FontWeight.SemiBold, maxLines = 1)
-            val subtitle = listOfNotNull(account?.name, dest?.name, payer, entry.note.takeIf { it.isNotBlank() }).joinToString(" · ")
-            Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Column(horizontalAlignment = Alignment.End) {
-            val amounts = transactionAmounts(entry, budgetCurrency)
-            TransactionAmountBlock(amounts, entry.type, budgetCurrency)
-            Text(LocalDate.parse(entry.date).shortDate(), style = MaterialTheme.typography.labelSmall)
-            if (!isTransfer && entry.accountAmount == null && amounts.primary != null) {
-                Text("Account conversion pending", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+    val amounts = transactionAmounts(entry, budgetCurrency)
+    Column(Modifier.fillMaxWidth().then(interaction).padding(vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val stack = maxWidth / LocalDensity.current.fontScale < 265.dp
+            val name = category?.name ?: tr(when {
+                isAdjustment -> "Balance adjustment"
+                isTransfer -> "Transfer"
+                else -> "Uncategorized"
+            })
+            val mark = category?.icon ?: when {
+                isAdjustment -> "adjustment"
+                isTransfer -> "transfer"
+                else -> "more"
             }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CategoryMark(mark, category?.color ?: 0xFF719681)
+                    Text(name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                    if (!stack) EntryAmounts(amounts, entry, budgetCurrency, accountStatus, Modifier.weight(1.15f, fill = false))
+                }
+                if (stack) EntryAmounts(amounts, entry, budgetCurrency, accountStatus, Modifier.align(Alignment.End))
+            }
+        }
+        val muted = MaterialTheme.colorScheme.onSurfaceVariant
+        val small = MaterialTheme.typography.bodySmall
+        listOfNotNull(account?.name, dest?.name).takeIf { it.isNotEmpty() }?.let {
+            Text(it.joinToString(" → "), color = muted, style = small)
+        }
+        Text(listOfNotNull(payer, LocalDate.parse(entry.date).shortDate()).joinToString(" · "), color = muted, style = small)
+        if (!isTransfer && entry.accountAmount == null && amounts.primary != null) {
+            Text(tr("Account conversion pending"), color = MaterialTheme.colorScheme.error, style = small)
+        }
+        if (entry.note.isNotBlank()) Text(entry.note, Modifier.fillMaxWidth().testTag("transaction-note"),
+            style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun EntryAmounts(amounts: TransactionAmounts, entry: Entry, budgetCurrency: String, accountStatus: String?, modifier: Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.End) {
+        TransactionAmountBlock(amounts, entry.type, budgetCurrency)
+        accountStatus?.let {
+            Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.End)
         }
     }
 }

@@ -69,6 +69,8 @@ class AnalyticsHistoryUiTest {
             vm.period.value = Period(PeriodMode.MONTH, start)
             ui.waitUntil(12_000) { vm.state.value.budget?.id == budget.id && vm.state.value.entries.size == 17 }
             ui.onNodeWithTag("tab-analytics").performClick()
+            show("analytics-section-Account balances")
+            ui.onNodeWithTag("analytics-section-Account balances").performClick()
             show("history-picker-accounts")
             select("history-picker-accounts", "Everyday · RSD", "Savings · RSD")
             show(balance)
@@ -85,6 +87,8 @@ class AnalyticsHistoryUiTest {
             show("account-history-chart-USD")
             description("account-history-chart-USD", "237.00 USD")
 
+            show("analytics-section-Expense trends")
+            ui.onNodeWithTag("analytics-section-Expense trends").performClick()
             show("history-picker-categories")
             select("history-picker-categories", "Groceries history", "Transport history")
             show(categories)
