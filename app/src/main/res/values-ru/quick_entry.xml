@@ -63,6 +63,7 @@
     <string name="quick_widget_template_missing">Этот шаблон расхода больше недоступен.</string>
     <string name="quick_widget_no_budgets">Создайте бюджет или войдите в аккаунт, чтобы получить доступ к редактируемому бюджету.</string>
     <string name="quick_widget_account">Счёт расходов по умолчанию</string>
+    <string name="quick_widget_currency">Валюта расхода по умолчанию</string>
     <string name="quick_widget_no_account">Использовать настройки редактора</string>
     <string name="quick_widget_show_amounts">Показывать суммы шаблонов</string>
     <string name="quick_widget_favorites">Показывать избранные вместо недавних шаблонов</string>

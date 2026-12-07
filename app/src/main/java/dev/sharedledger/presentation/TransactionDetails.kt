@@ -52,7 +52,11 @@ internal fun TransactionDetails(entry: Entry, state: LedgerState, vm: LedgerView
                 entry.destinationCurrency?.let { target ->
                     entry.destinationAmount?.let { Text("${tr("Received")} · ${money(it.decimal(), target)}") }
                 }
-                entry.transferRate?.let { Text("${tr("Transfer rate")} · $it") }
+                entry.transferRate?.let { rate ->
+                    entry.destinationCurrency?.let { target ->
+                        Text("${tr("Transfer rate")} · " + exchangeRateText(rate.decimal(), entry.currency, target))
+                    }
+                }
                 state.ledger.members.find { it.userId == entry.creator && it.userId != entry.payer }?.let {
                     Text("${tr("Created by")} · ${it.name}")
                 }

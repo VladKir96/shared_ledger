@@ -1,9 +1,14 @@
 package dev.sharedledger.presentation
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -14,18 +19,30 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sharedledger.R
 import dev.sharedledger.data.*
 import dev.sharedledger.domain.*
 import dev.sharedledger.sync.isShopping
+import kotlinx.coroutines.flow.collectLatest
 
 @Composable
 internal fun ShoppingScreen(state: LedgerState, vm: LedgerViewModel, leave: () -> Unit) {
@@ -63,8 +80,10 @@ internal fun ShoppingScreen(state: LedgerState, vm: LedgerViewModel, leave: () -
         }
     } else {
         val (record, list) = current
-        ShoppingChecklist(state, vm, record, list, changes, writable, { selected = null }, { editingList = record.id to list },
-            { deletingList = record.id })
+        key(record.id) {
+            ShoppingChecklist(state, vm, record, list, changes, writable, { selected = null }, { editingList = record.id to list },
+                { deletingList = record.id })
+        }
     }
     editingList?.let { (key, old) ->
         val record = lists.find { it.first.id == key }?.first
@@ -115,52 +134,110 @@ private fun ShoppingChecklist(state: LedgerState, vm: LedgerViewModel, record: P
         val submitted = input
         vm.execute(finished = { if (input == submitted) input = "" }) { vm.shopping.addProducts(budget.id, record.id, submitted) }
     }
-    LazyColumn(Modifier.testTag("shopping-checklist"), contentPadding = PaddingValues(18.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("Back")) }
-                Text(list.name, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-                if (writable) Box {
-                    IconButton({ menu = true }) { Icon(Icons.Outlined.MoreVert, tr("Shopping list actions")) }
-                    DropdownMenu(menu, { menu = false }) {
-                        DropdownMenuItem({ Text(tr("Edit shopping list")) }, { menu = false; editList() })
-                        DropdownMenuItem({ Text(tr(if (list.archived) "Restore" else "Archive")) }, {
-                            menu = false
-                            vm.execute(finished = back) { vm.shopping.saveList(budget.id, record.id, list.copy(archived = !list.archived), record.shared) }
-                        })
-                        if (open && items.any { it.second.checked }) {
-                            DropdownMenuItem({ Text(tr("Clear purchased items")) }, {
-                                menu = false
-                                vm.execute { vm.shopping.bulk(budget.id, record.id, ShoppingBulk.CLEAR_PURCHASED) }
-                            })
-                            DropdownMenuItem({ Text(tr("Uncheck all items")) }, {
-                                menu = false
-                                vm.execute { vm.shopping.bulk(budget.id, record.id, ShoppingBulk.UNCHECK) }
-                            })
+    val listState = rememberLazyListState()
+    val drag = remember(listState) { ShoppingDrag(listState) }
+    val ordered = remember(items, drag.drop) { drag.order(items) }
+    val latestItems by rememberUpdatedState(items)
+    val haptics = LocalHapticFeedback.current
+    val (edge, maxSpeed) = with(LocalDensity.current) { 64.dp.toPx() to 14.dp.toPx() }
+    LaunchedEffect(drag.dragged != null, edge, maxSpeed) {
+        if (drag.dragged != null) snapshotFlow { drag.speed(edge, maxSpeed) }.collectLatest { speed ->
+            if (speed != 0f) while (drag.dragged != null) {
+                withFrameNanos { }
+                if (listState.scrollBy(speed) == 0f) break
+                drag.updateTarget(latestItems)
+            }
+        }
+    }
+    val canDrag = open && !busy
+    LaunchedEffect(canDrag) { if (!canDrag) drag.stop() }
+    val gesture = if (canDrag) Modifier.pointerInput(drag, record.id) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            if (!drag.isProduct(down.position.y, latestItems)) return@awaitEachGesture
+            val held = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+            if (!drag.start(held.position.y, latestItems)) return@awaitEachGesture
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            try {
+                // The LazyColumn can scroll normally until long-press claims the pointer.
+                while (true) {
+                    val change = awaitPointerEvent(PointerEventPass.Initial).changes.find { it.id == held.id } ?: break
+                    if (change.isConsumed) break
+                    if (change.changedToUp()) {
+                        change.consume()
+                        drag.stop()?.let { drop ->
+                            vm.execute { vm.shopping.reorder(budget.id, record.id, drop.id, drop.target, drop.after, drop.checked) }
                         }
-                        if (open && items.isNotEmpty()) DropdownMenuItem({ Text(tr("Delete all items")) }, { menu = false; all = true })
-                        DropdownMenuItem({ Text(tr("Delete shopping list")) }, { menu = false; deleteList() })
+                        break
+                    }
+                    if (change.position != change.previousPosition) {
+                        change.consume()
+                        drag.track(change.position.y, latestItems)
                     }
                 }
-            }
-            ShoppingProgress(items)
-            if (changes.isNotEmpty()) ShoppingSyncStatus(changes, vm)
-        }
-        if (open) item {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(input, { input = it }, Modifier.weight(1f).testTag("shopping-quick-entry"),
-                    label = { Text(tr("Product name")) }, minLines = 1, maxLines = 3,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { add() }))
-                Button(::add, enabled = !busy && input.isNotBlank()) { Text(tr("Add")) }
+            } finally {
+                drag.stop()
             }
         }
-        itemsIndexed(items, key = { _, pair -> pair.first.id }) { _, row ->
-            ShoppingProduct(row.second, open && !busy,
-                check = { checked -> vm.execute { vm.shopping.check(budget.id, row.first.id, checked) } },
-                edit = { edit = row },
-                move = { step -> vm.execute { vm.shopping.move(budget.id, row.first.id, step) } },
-                remove = { vm.execute { vm.shopping.removeItem(budget.id, row.first.id) } })
+    } else Modifier
+    Box(Modifier.fillMaxSize().clipToBounds()) {
+        LazyColumn(Modifier.fillMaxSize().testTag("shopping-checklist").then(gesture), state = listState,
+            contentPadding = PaddingValues(18.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("Back")) }
+                    Text(list.name, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+                    if (writable) Box {
+                        IconButton({ menu = true }) { Icon(Icons.Outlined.MoreVert, tr("Shopping list actions")) }
+                        DropdownMenu(menu, { menu = false }) {
+                            DropdownMenuItem({ Text(tr("Edit shopping list")) }, { menu = false; editList() })
+                            DropdownMenuItem({ Text(tr(if (list.archived) "Restore" else "Archive")) }, {
+                                menu = false
+                                vm.execute(finished = back) { vm.shopping.saveList(budget.id, record.id, list.copy(archived = !list.archived), record.shared) }
+                            })
+                            if (open && items.any { it.second.checked }) {
+                                DropdownMenuItem({ Text(tr("Clear purchased items")) }, {
+                                    menu = false
+                                    vm.execute { vm.shopping.bulk(budget.id, record.id, ShoppingBulk.CLEAR_PURCHASED) }
+                                })
+                                DropdownMenuItem({ Text(tr("Uncheck all items")) }, {
+                                    menu = false
+                                    vm.execute { vm.shopping.bulk(budget.id, record.id, ShoppingBulk.UNCHECK) }
+                                })
+                            }
+                            if (open && items.isNotEmpty()) DropdownMenuItem({ Text(tr("Delete all items")) }, { menu = false; all = true })
+                            DropdownMenuItem({ Text(tr("Delete shopping list")) }, { menu = false; deleteList() })
+                        }
+                    }
+                }
+                ShoppingProgress(items)
+                if (changes.isNotEmpty()) ShoppingSyncStatus(changes, vm)
+            }
+            if (open) item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(input, { input = it }, Modifier.weight(1f).testTag("shopping-quick-entry"),
+                        label = { Text(tr("Product name")) }, minLines = 1, maxLines = 3,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { add() }))
+                    Button(::add, enabled = !busy && input.isNotBlank()) { Text(tr("Add")) }
+                }
+            }
+            itemsIndexed(ordered, key = { _, pair -> pair.first.id }) { _, row ->
+                val hidden = drag.dragged?.first?.id == row.first.id
+                val placement = if (hidden) Modifier else Modifier.animateItem()
+                ShoppingProduct(row.second, open && !busy,
+                    placement.graphicsLayer { alpha = if (hidden) 0f else 1f }.testTag("shopping-product-${row.first.id}"),
+                    check = { checked -> vm.execute { vm.shopping.check(budget.id, row.first.id, checked) } },
+                    edit = { edit = row },
+                    move = { step -> vm.execute { vm.shopping.move(budget.id, row.first.id, step) } },
+                    remove = { vm.execute { vm.shopping.removeItem(budget.id, row.first.id) } })
+            }
+        }
+        drag.dragged?.let { (_, item) ->
+            ShoppingProduct(item, writable = true,
+                modifier = Modifier.offset { IntOffset(0, drag.top) }.padding(horizontal = 18.dp)
+                    .clearAndSetSemantics { testTag = "shopping-dragged-product" },
+                dragging = true, check = {}, edit = {}, move = {}, remove = {})
         }
     }
     edit?.let { (row, item) ->
@@ -190,10 +267,12 @@ private fun ShoppingProgress(items: List<Pair<PlanningRecord, ShoppingItem>>) {
 }
 
 @Composable
-private fun ShoppingProduct(item: ShoppingItem, writable: Boolean, check: (Boolean) -> Unit,
-                            edit: () -> Unit, move: (Int) -> Unit, remove: () -> Unit) {
+private fun ShoppingProduct(item: ShoppingItem, writable: Boolean, modifier: Modifier, dragging: Boolean = false,
+                            check: (Boolean) -> Unit, edit: () -> Unit, move: (Int) -> Unit, remove: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    Surface(shape = MaterialTheme.shapes.medium) {
+    Surface(modifier, shape = MaterialTheme.shapes.medium,
+        color = if (dragging) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+        shadowElevation = if (dragging) 8.dp else 0.dp) {
         Row(Modifier.fillMaxWidth().padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Checkbox(item.checked, check, enabled = writable, modifier = Modifier.size(52.dp).semantics { contentDescription = item.name })
             Column(Modifier.weight(1f).padding(vertical = 8.dp)) {

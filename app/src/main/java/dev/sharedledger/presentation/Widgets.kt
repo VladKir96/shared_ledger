@@ -19,6 +19,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -141,39 +142,54 @@ fun EntryRow(entry: Entry, ledger: Ledger, budgetCurrency: String = entry.budget
     val payer = (ledger.members.find { it.userId == entry.payer } ?: ledger.members.find { it.userId == entry.creator })?.name
     val isTransfer = entry.type == EntryType.TRANSFER
     val isAdjustment = entry.type == EntryType.BALANCE_ADJUSTMENT
-    val interaction = if (onClick == null) Modifier else Modifier.clickable(onClick = onClick)
+    val interaction = if (onClick == null) Modifier else Modifier.clickable(onClick = onClick).heightIn(min = 48.dp)
     val amounts = transactionAmounts(entry, budgetCurrency)
-    Column(Modifier.fillMaxWidth().then(interaction).padding(vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    val lines = transactionAmountLabels(amounts, entry.type, budgetCurrency)
+    val date = LocalDate.parse(entry.date).shortDate()
+    val pending = !isTransfer && entry.accountAmount == null && amounts.primary != null
+    val name = category?.name ?: tr(when {
+        isAdjustment -> "Balance adjustment"
+        isTransfer -> "Transfer"
+        else -> "Uncategorized"
+    })
+    val mark = category?.icon ?: when {
+        isAdjustment -> "adjustment"
+        isTransfer -> "transfer"
+        else -> "more"
+    }
+    val accounts = listOfNotNull(account?.name, dest?.name).joinToString(" → ")
+    val compact = MaterialTheme.typography.bodySmall
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.fillMaxWidth().testTag("transaction-row").then(interaction).padding(vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val stack = maxWidth / LocalDensity.current.fontScale < 265.dp
-            val name = category?.name ?: tr(when {
-                isAdjustment -> "Balance adjustment"
-                isTransfer -> "Transfer"
-                else -> "Uncategorized"
-            })
-            val mark = category?.icon ?: when {
-                isAdjustment -> "adjustment"
-                isTransfer -> "transfer"
-                else -> "more"
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CategoryMark(mark, category?.color ?: 0xFF719681)
-                    Text(name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                    if (!stack) EntryAmounts(amounts, entry, budgetCurrency, accountStatus, Modifier.weight(1.15f, fill = false))
+            val measure = rememberTextMeasurer()
+            val density = LocalDensity.current
+            val primaryStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+            val secondaryStyle = MaterialTheme.typography.labelSmall
+            val maxAmountWidth = maxWidth * .57f
+            val minimumTwoColumnWidth = if (accountStatus == null) 245.dp else 280.dp
+            val stack = maxWidth / density.fontScale < minimumTwoColumnWidth ||
+                with(density) { measure.measure(lines.first(), primaryStyle, softWrap = false).size.width.toDp() } > maxAmountWidth ||
+                lines.drop(1).any { with(density) { measure.measure(it, secondaryStyle, softWrap = false).size.width.toDp() } > maxAmountWidth }
+            val description: @Composable (Modifier) -> Unit = { modifier ->
+                Row(modifier, verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CategoryMark(mark, category?.color ?: 0xFF719681, Modifier.size(36.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(name, fontWeight = FontWeight.SemiBold)
+                        if (accounts.isNotBlank()) Text(accounts, color = muted, style = compact)
+                        payer?.let { Text(it, color = muted, style = compact) }
+                    }
                 }
-                if (stack) EntryAmounts(amounts, entry, budgetCurrency, accountStatus, Modifier.align(Alignment.End))
             }
-        }
-        val muted = MaterialTheme.colorScheme.onSurfaceVariant
-        val small = MaterialTheme.typography.bodySmall
-        listOfNotNull(account?.name, dest?.name).takeIf { it.isNotEmpty() }?.let {
-            Text(it.joinToString(" → "), color = muted, style = small)
-        }
-        Text(listOfNotNull(payer, LocalDate.parse(entry.date).shortDate()).joinToString(" · "), color = muted, style = small)
-        if (!isTransfer && entry.accountAmount == null && amounts.primary != null) {
-            Text(tr("Account conversion pending"), color = MaterialTheme.colorScheme.error, style = small)
+            if (stack) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                description(Modifier.fillMaxWidth())
+                EntryAmounts(lines, entry.type, date, accountStatus, pending, Modifier.align(Alignment.End))
+            } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Top) {
+                description(Modifier.weight(1f))
+                EntryAmounts(lines, entry.type, date, accountStatus, pending, Modifier.widthIn(max = maxAmountWidth))
+            }
         }
         if (entry.note.isNotBlank()) Text(entry.note, Modifier.fillMaxWidth().testTag("transaction-note"),
             style = MaterialTheme.typography.bodyMedium)
@@ -181,34 +197,47 @@ fun EntryRow(entry: Entry, ledger: Ledger, budgetCurrency: String = entry.budget
 }
 
 @Composable
-private fun EntryAmounts(amounts: TransactionAmounts, entry: Entry, budgetCurrency: String, accountStatus: String?, modifier: Modifier) {
-    Column(modifier, horizontalAlignment = Alignment.End) {
-        TransactionAmountBlock(amounts, entry.type, budgetCurrency)
-        accountStatus?.let {
-            Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.End)
-        }
+private fun EntryAmounts(lines: List<String>, type: EntryType, date: String, accountStatus: String?,
+                         pending: Boolean, modifier: Modifier) {
+    Column(modifier.testTag("transaction-amount-column"), horizontalAlignment = Alignment.End) {
+        TransactionAmountLines(lines, type)
+        val style = MaterialTheme.typography.labelSmall
+        val muted = MaterialTheme.colorScheme.onSurfaceVariant
+        Text(date, color = muted, style = style, textAlign = TextAlign.End)
+        if (pending) Text(tr("Account conversion pending"), color = MaterialTheme.colorScheme.error,
+            style = style, textAlign = TextAlign.End)
+        accountStatus?.let { Text(it, color = muted, style = style, textAlign = TextAlign.End) }
     }
 }
 
 @Composable
 fun TransactionAmountBlock(amounts: TransactionAmounts, type: EntryType, budget: String) {
-    val sign = when (type) { EntryType.EXPENSE -> "−"; EntryType.INCOME -> "+"; EntryType.TRANSFER -> ""; EntryType.BALANCE_ADJUSTMENT -> "" }
+    val labels = transactionAmountLabels(amounts, type, budget)
+    TransactionAmountLines(listOf(labels.first()) + labels.drop(1).takeIf { it.isNotEmpty() }
+        ?.let { listOf(it.joinToString(" · ")) }.orEmpty(), type)
+}
+
+@Composable
+private fun transactionAmountLabels(amounts: TransactionAmounts, type: EntryType, budget: String): List<String> {
+    val sign = when (type) { EntryType.EXPENSE -> "−"; EntryType.INCOME -> "+"; else -> "" }
+    fun label(line: MonetaryLine) = (if (line.approximate) "≈ " else "") + sign + money(line.value, line.currency)
+    val primary = amounts.primary?.let {
+        if (type == EntryType.BALANCE_ADJUSTMENT) adjustmentMoney(it.value, it.currency) else label(it)
+    } ?: "$budget · ${tr("Conversion pending")}"
+    return listOf(primary) + amounts.secondary.map(::label)
+}
+
+@Composable
+private fun TransactionAmountLines(lines: List<String>, type: EntryType) {
     val color = when (type) {
         EntryType.EXPENSE -> MaterialTheme.colorScheme.error
         EntryType.INCOME -> MaterialTheme.colorScheme.primary
         EntryType.TRANSFER, EntryType.BALANCE_ADJUSTMENT -> MaterialTheme.colorScheme.onSurface
     }
-    val primary = amounts.primary
-    Text(primary?.let {
-        if (type == EntryType.BALANCE_ADJUSTMENT) adjustmentMoney(it.value, it.currency)
-        else (if (it.approximate) "≈ " else "") + sign + money(it.value, it.currency)
-    } ?: "$budget · Pending",
-        color = color, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End)
-    if (amounts.secondary.isNotEmpty()) {
-        Text(amounts.secondary.joinToString(" · ") { (if (it.approximate) "≈ " else "") + sign + money(it.value, it.currency) },
-            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.End)
-    }
+    Text(lines.first(), color = color, style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End)
+    for (line in lines.drop(1)) Text(line, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.End)
 }
 
 fun valuationMoney(value: BigDecimal, currency: String, approximate: Boolean) =

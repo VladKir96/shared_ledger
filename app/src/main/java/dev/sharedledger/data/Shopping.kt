@@ -8,6 +8,8 @@ import kotlinx.serialization.encodeToString
 import javax.inject.Inject
 import javax.inject.Singleton
 
+internal const val SHOPPING_BASE = "shoppingBase"
+
 @Serializable
 internal data class ShoppingList(val name: String, val icon: String = "basket", val archived: Boolean = false)
 
@@ -50,17 +52,29 @@ class Shopping @Inject constructor(private val repo: LedgerRepository) {
     internal suspend fun move(budgetId: String, key: String, delta: Int) = repo.db.withTransaction {
         require(delta == 1 || delta == -1)
         val budget = repo.writable(budgetId)
-        val current = record(budget, key, PlanKind.SHOPPING_ITEM)
-        val item = current.read<ShoppingItem>()
-        list(budget, item.listId)
-        val siblings = items(budget, item.listId).filter { it.second.checked == item.checked }.toMutableList()
-        val i = siblings.indexOfFirst { it.first.id == key }
-        val j = i + delta
-        if (i < 0 || j !in siblings.indices) return@withTransaction
-        java.util.Collections.swap(siblings, i, j)
-        val slots = siblings.map { it.second.order }.sorted()
+        val current = record(budget, key, PlanKind.SHOPPING_ITEM).read<ShoppingItem>()
+        list(budget, current.listId)
+        val siblings = items(budget, current.listId).filter { it.second.checked == current.checked }
+        val index = siblings.indexOfFirst { it.first.id == key }
+        val neighbor = siblings.getOrNull(index + delta)
+        if (index >= 0 && neighbor != null) {
+            persistOrder(budget, siblings, siblings.placeShoppingItem(key, neighbor.first.id, after = delta > 0))
+        }
+    }
+
+    internal suspend fun reorder(budgetId: String, listId: String, key: String, target: String, after: Boolean,
+                                 checked: Boolean) = repo.db.withTransaction {
+        val budget = repo.writable(budgetId)
+        list(budget, listId)
+        val siblings = items(budget, listId).filter { it.second.checked == checked }
+        persistOrder(budget, siblings, siblings.placeShoppingItem(key, target, after))
+    }
+
+    private suspend fun persistOrder(budget: Budget, before: List<ShoppingRow>, after: List<ShoppingRow>) {
+        if (before == after) return
+        val slots = before.map { it.second.order }
         val distinct = slots.distinct().size == slots.size
-        siblings.forEachIndexed { index, (row, value) ->
+        after.forEachIndexed { index, (row, value) ->
             val order = if (distinct) slots[index] else slots.first() + index
             if (value.order != order) write(budget, row.id, row.kind, value.copy(order = order), row.shared, row)
         }
@@ -122,11 +136,24 @@ class Shopping @Inject constructor(private val repo: LedgerRepository) {
         require(java.util.UUID.fromString(key).toString() == key)
         val now = System.currentTimeMillis()
         repo.store(budget, PlanningRecord(key, budget.id, kind, ledgerJson.encodeToString(item),
-            old?.creator ?: budget.principal, shared, old?.createdAt ?: now, now))
+            old?.creator ?: budget.principal, shared, old?.createdAt ?: now, now),
+            shoppingBase = old?.payload?.takeIf { kind == PlanKind.SHOPPING_ITEM })
     }
 }
 
-internal fun shoppingItems(plans: List<PlanningRecord>, parent: String): List<Pair<PlanningRecord, ShoppingItem>> =
+internal typealias ShoppingRow = Pair<PlanningRecord, ShoppingItem>
+
+internal fun List<ShoppingRow>.placeShoppingItem(key: String, target: String, after: Boolean): List<ShoppingRow> {
+    if (key == target) return this
+    val moving = firstOrNull { it.first.id == key } ?: return this
+    val remaining = filterNot { it.first.id == key }.toMutableList()
+    val index = remaining.indexOfFirst { it.first.id == target && it.second.checked == moving.second.checked }
+    if (index < 0) return this
+    remaining.add(if (after) index + 1 else index, moving)
+    return remaining
+}
+
+internal fun shoppingItems(plans: List<PlanningRecord>, parent: String): List<ShoppingRow> =
     plans.asSequence().filter { it.kind == PlanKind.SHOPPING_ITEM && it.deletedAt == null }.map { it to it.read<ShoppingItem>() }
         .filter { it.second.listId == parent }.sortedWith(compareBy({ it.second.checked }, { it.second.order }, { it.first.id })).toList()
 

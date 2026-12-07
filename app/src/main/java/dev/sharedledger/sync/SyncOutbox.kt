@@ -1,8 +1,13 @@
 package dev.sharedledger.sync
 
 import dev.sharedledger.data.PendingChange
+import dev.sharedledger.data.SHOPPING_BASE
+import dev.sharedledger.data.ShoppingItem
+import dev.sharedledger.domain.id
 import dev.sharedledger.data.ledgerJson
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -47,10 +52,42 @@ internal fun PendingChange.dependencies(body: JsonObject): List<Pair<String, Str
     }
 }
 
-internal fun PendingChange.pushPayload(body: JsonObject): JsonObject =
-    if (deletesEntry(body) && (baseVersion > 0 || body.string("ruleId") == null)) {
+internal fun PendingChange.pushPayload(body: JsonObject): JsonObject = when {
+    deletesEntry(body) && (baseVersion > 0 || body.string("ruleId") == null) ->
         buildJsonObject { put("deletedAt", body.getValue("deletedAt")) }
-    } else body
+    SHOPPING_BASE in body -> JsonObject(body - SHOPPING_BASE)
+    else -> body
+}
+
+/** Merge a reorder with independent product edits. The first accepted change wins when both sides change the same field. */
+internal fun PendingChange.rebasedShoppingOrder(remote: JsonObject, version: Long, sent: JsonObject? = null): PendingChange? {
+    if (!isShoppingItem() || remote.string("deletedAt") != null) return null
+    val body = payload()?.takeUnless { it.string("deletedAt") != null } ?: return null
+    val original = (sent?.string("payload") ?: body.string(SHOPPING_BASE))?.shoppingItem() ?: return null
+    val local = body.string("payload")?.shoppingItem() ?: return null
+    val latestPayload = remote.string("payload") ?: return null
+    val latest = latestPayload.shoppingItem() ?: return null
+    if (original.listId != latest.listId || original.listId != local.listId) return null
+    if (sent == null && local.order == original.order && latest.order == original.order) return null
+    fun <T> merge(base: T, wanted: T, server: T): T = if (server == base) wanted else server
+    val merged = latest.copy(
+        name = merge(original.name, local.name, latest.name),
+        quantity = merge(original.quantity, local.quantity, latest.quantity),
+        unit = merge(original.unit, local.unit, latest.unit),
+        note = merge(original.note, local.note, latest.note),
+        checked = merge(original.checked, local.checked, latest.checked),
+        order = merge(original.order, local.order, latest.order)
+    )
+    val updated = JsonObject(remote + mapOf(
+        "payload" to JsonPrimitive(if (merged == latest) latestPayload else ledgerJson.encodeToString(merged)),
+        "updatedAt" to if (merged == latest) remote.getValue("updatedAt") else body.getValue("updatedAt"),
+        SHOPPING_BASE to JsonPrimitive(latestPayload)
+    ))
+    return copy(body = updated.toString(), operationId = id(), baseVersion = version,
+        remoteVersion = null, remoteBody = null, failure = null)
+}
+
+private fun String.shoppingItem(): ShoppingItem? = runCatching { ledgerJson.decodeFromString<ShoppingItem>(this) }.getOrNull()
 
 internal enum class SyncFailure {
     PERMISSION, CONSTRAINT, INVALID, CONFLICT, REJECTED;

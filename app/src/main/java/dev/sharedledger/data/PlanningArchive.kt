@@ -34,7 +34,7 @@ internal fun PlanningRecord.remapped(
     val encoded = when (kind) {
         PlanKind.TEMPLATE -> read<Template>().let {
             ledgerJson.encodeToString(it.copy(accountId = accounts[it.accountId] ?: it.accountId,
-                categoryId = categories[it.categoryId] ?: it.categoryId))
+                categoryId = categories[it.categoryId] ?: it.categoryId, currency = it.currency.ifBlank { budget.currency }))
         }
         PlanKind.LIMIT -> read<SpendingLimit>().let {
             if (it.currency != budget.currency) return null
@@ -103,8 +103,8 @@ internal fun BudgetArchive.validatePlanning() {
             }
             PlanKind.TEMPLATE -> record.read<Template>().let {
                 if (it.name.isNotBlank()) it.name.cleanName()
-                it.currency.validCurrency()
-                it.amount?.let { value -> amount(value, it.currency) }
+                val currency = it.currency.ifBlank { budget.currency }.validCurrency()
+                it.amount?.let { value -> amount(value, currency) }
                 require(it.type.isCashFlow && it.note.length <= 2000)
             }
             PlanKind.LIMIT -> record.read<SpendingLimit>().let {

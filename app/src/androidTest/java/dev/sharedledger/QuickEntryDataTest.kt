@@ -88,6 +88,39 @@ class QuickEntryDataTest {
         } finally { context.deleteDatabase(name) }
     }
 
+    @Test fun shoppingOrderPersistsAfterReopeningRoomAndKeepsCheckedSectionsSeparate() = runBlocking {
+        val name = "shopping-order-${id()}"
+        fun open() = Room.databaseBuilder(context, LedgerDatabase::class.java, name).build()
+        val list = id()
+        try {
+            val budget = open().useDatabase { db ->
+                val repo = LedgerRepository(db, Rates(db, emptyList()))
+                repo.initialize()
+                val budget = requireNotNull(repo.dao.localBudget())
+                val shopping = Shopping(repo)
+                shopping.saveList(budget.id, list, ShoppingList("Groceries"), false)
+                shopping.addProducts(budget.id, list, "Milk\nBread\nApples\nCheese")
+                val rows = shoppingItems(repo.dao.planning(budget.id), list).associate { it.second.name to it.first.id }
+                val apples = rows.getValue("Apples")
+                val milk = rows.getValue("Milk")
+                val cheese = rows.getValue("Cheese")
+                val bread = rows.getValue("Bread")
+                shopping.check(budget.id, bread, true)
+                shopping.check(budget.id, cheese, true)
+                shopping.reorder(budget.id, list, cheese, bread, after = false, checked = true)
+                shopping.reorder(budget.id, list, apples, milk, after = false, checked = false)
+                shopping.reorder(budget.id, list, apples, bread, after = true, checked = false)
+                shopping.addProducts(budget.id, list, "Tea")
+                budget
+            }
+            open().useDatabase { db ->
+                val products = shoppingItems(db.ledger().planning(budget.id), list).map { it.second }
+                assertEquals(listOf("Apples", "Milk", "Tea", "Cheese", "Bread"), products.map { it.name })
+                assertEquals(listOf(false, false, false, true, true), products.map { it.checked })
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
     @Test fun offlineShoppingPreservesChecklistAndBacksUpWithoutFinancialEntries() = runBlocking {
         Room.inMemoryDatabaseBuilder(context, LedgerDatabase::class.java).build().useDatabase { db ->
             Room.inMemoryDatabaseBuilder(context, LedgerDatabase::class.java).build().useDatabase { restored ->

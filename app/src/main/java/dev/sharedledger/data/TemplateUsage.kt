@@ -3,12 +3,15 @@ package dev.sharedledger.data
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import dev.sharedledger.domain.EntryType
+import dev.sharedledger.domain.currencyCodes
 
 @Entity(tableName = "template_usage", primaryKeys = ["budgetId", "principal", "templateId"],
     foreignKeys = [ForeignKey(entity = Budget::class, parentColumns = ["id"], childColumns = ["budgetId"], onDelete = ForeignKey.CASCADE)])
 data class TemplateUsage(val budgetId: String, val principal: String, val templateId: String, val usedAt: Long)
 
 internal fun templatePrincipal(user: String?) = user.orEmpty()
+
+internal fun Template.currencyOr(default: String): String = currency.takeIf { it in currencyCodes } ?: default
 
 internal fun Ledger.eligibleTemplates(budget: Budget, type: EntryType): List<Pair<PlanningRecord, Template>> {
     val accounts = accounts.filterNot(Account::archived).mapTo(hashSetOf(), Account::id)

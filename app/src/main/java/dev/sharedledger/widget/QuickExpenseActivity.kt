@@ -22,6 +22,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import dev.sharedledger.R
 import dev.sharedledger.data.*
 import dev.sharedledger.domain.EntryType
+import dev.sharedledger.domain.currencyCodes
 import dev.sharedledger.presentation.*
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -86,13 +87,14 @@ class QuickExpenseActivity : AppCompatActivity() {
             Box(Modifier.fillMaxSize().padding(padding).imePadding()) {
                 when {
                     selectedId != null && selected == null -> WidgetError(R.string.quick_widget_template_missing, ::returnToLauncher)
-                    selectedId == null && mode == QuickExpenseWidgets.ALL -> TemplatePicker(ledger, choices, ::returnToLauncher) { id, _ ->
+                    selectedId == null && mode == QuickExpenseWidgets.ALL -> TemplatePicker(ledger, choices, config.expenseCurrency(budget.currency), ::returnToLauncher) { id, _ ->
                         selectedId = id
                     }
                     else -> EditorScreen(
                         LedgerState(budget = budget, ledger = ledger, preferences = preferences), vm, EntryType.EXPENSE,
                         entry = null, duplicate = false, prefill = selected?.second, templateId = selected?.first?.id,
-                        defaultAccount = config.accountId, quick = true, heading = budget.name,
+                        defaultAccount = config.accountId, defaultCurrency = config.expenseCurrency(budget.currency, selected?.second),
+                        quick = true, heading = budget.name,
                         onSaved = {
                             Toast.makeText(this@QuickExpenseActivity, confirmed, Toast.LENGTH_SHORT).show()
                             returnToLauncher()
@@ -116,7 +118,7 @@ class ConfigureQuickExpenseWidget : AppCompatActivity() {
         if (!widgets.bound(id)) { finish(); return }
         val current = widgets.config(id)
         setContent { WidgetTheme(vm) {
-            Configure(id, current)
+            Box(Modifier.fillMaxSize().safeDrawingPadding()) { Configure(id, current) }
         } }
     }
 
@@ -142,6 +144,8 @@ class ConfigureQuickExpenseWidget : AppCompatActivity() {
             value = emptyList()
             budget?.let { widgets.accounts(it.id).collect { value = it } }
         }
+        var selectedCurrency by rememberSaveable { mutableStateOf(current?.defaultCurrency) }
+        val expenseCurrency = budget?.let { WidgetConfig(it.id, defaultCurrency = selectedCurrency).expenseCurrency(it.currency) }
         var amounts by rememberSaveable { mutableStateOf(current?.showAmounts ?: false) }
         var favorites by rememberSaveable { mutableStateOf(current?.favorites ?: false) }
         var saving by remember { mutableStateOf(false) }
@@ -151,11 +155,16 @@ class ConfigureQuickExpenseWidget : AppCompatActivity() {
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(stringResource(R.string.quick_widget_title), style = MaterialTheme.typography.headlineSmall)
             PlanSelect(tr("Budget"), budget?.id, options.associate { it.id to it.name }) {
-                budgetId = it ?: budgetId
-                accountId = null
+                if (it != null && it != budgetId) {
+                    budgetId = it
+                    accountId = null
+                    selectedCurrency = null
+                }
             }
             PlanSelect(stringResource(R.string.quick_widget_account), accountId, available.associate { it.id to it.name },
                 optional = true, fallback = stringResource(R.string.quick_widget_no_account)) { accountId = it }
+            if (expenseCurrency != null) Select(stringResource(R.string.quick_widget_currency), expenseCurrency, currencyCodes,
+                { it }, Modifier.fillMaxWidth()) { selectedCurrency = it }
             PlanToggle(stringResource(R.string.quick_widget_show_amounts), amounts) { amounts = it }
             PlanToggle(stringResource(R.string.quick_widget_favorites), favorites) { favorites = it }
             if (error) Text(stringResource(R.string.quick_widget_unavailable), color = MaterialTheme.colorScheme.error)
@@ -164,7 +173,7 @@ class ConfigureQuickExpenseWidget : AppCompatActivity() {
                 saving = true
                 scope.launch {
                     val configuration = WidgetConfig(budget.id, accountId?.takeIf { account -> available.any { it.id == account } },
-                        amounts, favorites)
+                        amounts, favorites, defaultCurrency = expenseCurrency)
                     if (widgets.configure(id, configuration)) {
                         setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
                         finish()

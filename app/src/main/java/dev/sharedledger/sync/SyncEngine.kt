@@ -261,11 +261,14 @@ class SyncEngine internal constructor(
             if (current.operationId == sent.operationId) {
                 if (record != null) saveRemote(session, budget.role, record)
                 dao.removePending(sent.kind, sent.recordId)
-            } else dao.put(current.copy(baseVersion = version, remoteVersion = null, remoteBody = null))
+            } else if (record == null || !rebaseShoppingOrder(session, budget.role, current, record, sent.payload())) {
+                dao.put(current.copy(baseVersion = version, remoteVersion = null, remoteBody = null))
+            }
         } else if (current.deletesShopping() && budget.role != Role.VIEWER) {
             dao.put(RemoteVersion(sent.kind, sent.recordId, sent.budgetId, version))
             dao.put(current.copy(baseVersion = version, remoteVersion = null, remoteBody = null, failure = null))
         } else if (current.kind == "adjustment" || current.isGoalAllocation() || current.isShopping()) {
+            if (record != null && rebaseShoppingOrder(session, budget.role, current, record)) return@withTransaction
             if (record != null) saveRemote(session, budget.role, record)
             else if (current.kind == "adjustment") dao.removeAdjustment(current.recordId)
             else dao.removePlan(current.recordId)
@@ -346,8 +349,10 @@ class SyncEngine internal constructor(
                         dao.removePending(local.kind, local.recordId)
                     } else if ((local.kind == "adjustment" || local.isGoalAllocation() || local.isShopping()) &&
                         (local.remoteVersion != null || local.baseVersion != remote.version || role == Role.VIEWER)) {
-                        saveRemote(session, role, remote)
-                        dao.put(local.copy(remoteVersion = remote.version, remoteBody = remote.body.toString(), failure = null))
+                        if (!rebaseShoppingOrder(session, role, local, remote)) {
+                            saveRemote(session, role, remote)
+                            dao.put(local.copy(remoteVersion = remote.version, remoteBody = remote.body.toString(), failure = null))
+                        }
                     } else if (local.baseVersion != remote.version) {
                         if (remote.kind == "entry" && local.baseVersion == 0L &&
                             remote.body.string("ruleId") != null &&
@@ -382,6 +387,21 @@ class SyncEngine internal constructor(
             }
         }
         return warning
+    }
+
+    private suspend fun rebaseShoppingOrder(session: Session, role: Role, local: PendingChange, remote: RemoteRecord,
+                                           sent: JsonObject? = null): Boolean {
+        if (role == Role.VIEWER) return false
+        val merged = local.rebasedShoppingOrder(remote.body, remote.version, sent) ?: return false
+        val body = requireNotNull(merged.payload())
+        saveRemote(session, role, remote)
+        if (body.string("payload") == remote.body.string("payload")) {
+            dao.removePending(local.kind, local.recordId)
+        } else {
+            dao.put(ledgerJson.decodeFromJsonElement<PlanningRecord>(body))
+            dao.put(merged)
+        }
+        return true
     }
 
     private suspend fun saveRemote(session: Session, role: Role, remote: RemoteRecord) {

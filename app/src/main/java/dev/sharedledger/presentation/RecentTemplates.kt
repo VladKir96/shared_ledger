@@ -34,39 +34,39 @@ internal fun RecentTemplates(state: LedgerState, vm: LedgerViewModel, type: Entr
         if (quick.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items(quick, key = { it.first.id }) { (record, template) ->
                 OutlinedButton({ onUse(record.id, template) }, Modifier.widthIn(max = 200.dp), contentPadding = PaddingValues(6.dp)) {
-                    TemplateChoice(state.ledger, template)
+                    TemplateChoice(state.ledger, template, budget.currency)
                 }
             }
         }
     }
-    if (open) TemplatePicker(state.ledger, choices, dismiss = { open = false }) { id, item ->
+    if (open) TemplatePicker(state.ledger, choices, budget.currency, dismiss = { open = false }) { id, item ->
         open = false
         onUse(id, item)
     }
 }
 
 @Composable
-internal fun TemplatePicker(ledger: Ledger, choices: List<Pair<PlanningRecord, Template>>, dismiss: () -> Unit,
+internal fun TemplatePicker(ledger: Ledger, choices: List<Pair<PlanningRecord, Template>>, defaultCurrency: String, dismiss: () -> Unit,
                             onUse: (String, Template) -> Unit) {
     AlertDialog(onDismissRequest = dismiss, title = { Text(tr("All templates")) }, text = {
         if (choices.isEmpty()) Text(tr("No templates yet"))
         else LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
             items(choices, key = { it.first.id }) { (record, item) ->
-                TextButton({ onUse(record.id, item) }, Modifier.fillMaxWidth()) { TemplateChoice(ledger, item) }
+                TextButton({ onUse(record.id, item) }, Modifier.fillMaxWidth()) { TemplateChoice(ledger, item, defaultCurrency) }
             }
         }
     }, confirmButton = { TextButton(dismiss) { Text(tr("Close")) } })
 }
 
 @Composable
-private fun TemplateChoice(ledger: Ledger, item: Template) {
+private fun TemplateChoice(ledger: Ledger, item: Template, defaultCurrency: String) {
     val category = ledger.categories.find { it.id == item.categoryId }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         CategoryMark(category?.icon ?: "more", category?.color ?: 0xFF719681)
         Column(Modifier.weight(1f, fill = false)) {
             Text(item.name.ifBlank { suggestedTemplateName(item.note, category?.name, tr("Transaction template")) },
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            item.amount?.let { Text(money(it.decimal(), item.currency), style = MaterialTheme.typography.labelSmall) }
+            item.amount?.let { Text(money(it.decimal(), item.currencyOr(defaultCurrency)), style = MaterialTheme.typography.labelSmall) }
         }
     }
 }

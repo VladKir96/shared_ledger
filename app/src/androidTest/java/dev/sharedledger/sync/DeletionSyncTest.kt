@@ -337,6 +337,45 @@ class DeletionSyncTest {
         }
     }
 
+    @Test fun shoppingReorderMergesWithOfflineChecksAndConvergesAcrossClients() = runBlocking {
+        val server = Server()
+        Client(server, OWNER, Room.inMemoryDatabaseBuilder(context, LedgerDatabase::class.java).build()).use { owner ->
+            Client(server, EDITOR, Room.inMemoryDatabaseBuilder(context, LedgerDatabase::class.java).build()).use { editor ->
+                assertTrue(owner.sync.synchronize())
+                assertTrue(editor.sync.synchronize())
+                val ownerShop = Shopping(owner.repo)
+                val editorShop = Shopping(editor.repo)
+                val list = id()
+                ownerShop.saveList(BUDGET, list, ShoppingList("Groceries"), true)
+                ownerShop.addProducts(BUDGET, list, "Milk\nBread\nApples\nCheese")
+                assertTrue(owner.sync.synchronize())
+                assertTrue(editor.sync.synchronize())
+                val rows = shoppingItems(owner.dao.planning(BUDGET), list).associate { it.second.name to it.first.id }
+                val milk = rows.getValue("Milk")
+                val apples = rows.getValue("Apples")
+                val cheese = rows.getValue("Cheese")
+                server.offline.add(EDITOR)
+                editorShop.check(BUDGET, apples, true)
+                editorShop.reorder(BUDGET, list, cheese, milk, after = false, checked = false)
+                assertFalse(editor.sync.synchronize())
+                ownerShop.reorder(BUDGET, list, apples, milk, after = false, checked = false)
+                assertTrue(owner.sync.synchronize())
+                server.offline.remove(EDITOR)
+                assertTrue(editor.sync.synchronize())
+                assertTrue(owner.sync.synchronize())
+                val left = shoppingItems(owner.dao.planning(BUDGET), list)
+                val right = shoppingItems(editor.dao.planning(BUDGET), list)
+                assertEquals(left.map { it.first.id }, right.map { it.first.id })
+                assertEquals(rows.values.toSet(), left.map { it.first.id }.toSet())
+                assertTrue(left.single { it.first.id == apples }.second.checked)
+                assertTrue(right.single { it.first.id == apples }.second.checked)
+                assertTrue(editor.dao.pending().isEmpty())
+                editor.dao.put(requireNotNull(editor.dao.budget(BUDGET)).copy(role = Role.VIEWER))
+                assertTrue(runCatching { editorShop.reorder(BUDGET, list, cheese, milk, false, false) }.isFailure)
+            }
+        }
+    }
+
     @Test fun migrationScopesPreviouslyQueuedDeletionsWithoutChangingTheirPayload() {
         val body = """{"deletedAt":1795220000000,"accountAmount":"21.50"}"""
         val name = "outbox-upgrade"

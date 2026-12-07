@@ -89,8 +89,8 @@ class BankEditorUiTest {
             ui.onNodeWithText("−" + money("21.50".toBigDecimal(), "USD")).assertIsDisplayed()
             ui.onNodeWithTag("history-list").performScrollToNode(hasText(income))
             ui.onNodeWithText(income).assertIsDisplayed()
-            ui.onNodeWithText("+" + money("1050".toBigDecimal(), "USD") + " · +" +
-                money("100000".toBigDecimal(), "RUB")).assertIsDisplayed()
+            ui.onNodeWithText("+" + money("1050".toBigDecimal(), "USD")).assertIsDisplayed()
+            ui.onNodeWithText("+" + money("100000".toBigDecimal(), "RUB")).assertIsDisplayed()
         } finally {
             if (previous != null) runBlocking {
                 repo.preferences { it.copy(activeBudget = previous.activeBudget, lastAccount = previous.lastAccount) }

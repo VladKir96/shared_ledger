@@ -1,8 +1,10 @@
 package dev.sharedledger
 
 import android.graphics.Bitmap
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -12,6 +14,7 @@ import dev.sharedledger.presentation.LedgerViewModel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,6 +35,8 @@ class QuickEntryUiTest {
         val cinema = Category(id(), budget.id, "Entertainment and cultural events", EntryType.EXPENSE, "film", 0xFF956CB0)
         val template = id()
         val today = LocalDate.now()
+        val exchange = "0.00936288088642659279778393351800554"
+        val expenseId = id()
         val note = "Cineplexx tickets for the evening screening\nIncludes two tickets and snacks for the family."
         val previous = runBlocking {
             repo.initialize()
@@ -45,10 +50,11 @@ class QuickEntryUiTest {
                 wallet.id, "RSD", "1800", "Vegetables and fruit"), false)
             vm.planning.saveTemplate(budget.id, id(), Template("Household supplies", EntryType.EXPENSE, food.id,
                 wallet.id, "RSD"), false)
-            repo.dao.put(Entry(id(), budget.id, card.id, cinema.id, EntryType.EXPENSE, "1660", "RSD", "USD",
+            repo.dao.put(Entry(expenseId, budget.id, card.id, cinema.id, EntryType.EXPENSE, "1660", "RSD", "USD",
                 "RSD", today.toString(), note = note, accountAmount = "15.54", budgetAmount = "1660",
-                accountRate = "0.00936", accountRateSource = "Fixture", bankConversion = BankConversion(BankSource.REFERENCE_API)))
-            repo.preferences { it.copy(activeBudget = budget.id, theme = ThemeMode.LIGHT, dynamicColor = false) }
+                accountRate = exchange, accountRateSource = "Fixture", bankConversion = BankConversion(BankSource.BANK_STALE)))
+            repo.preferences { it.copy(activeBudget = budget.id, theme = if (InstrumentationRegistry.getArguments().getString("refineTheme") == "dark")
+                    ThemeMode.DARK else ThemeMode.LIGHT, dynamicColor = false) }
             saved
         }
         try {
@@ -56,18 +62,28 @@ class QuickEntryUiTest {
             ui.waitUntil(12_000) { vm.state.value.budget?.id == budget.id && vm.state.value.entries.size == 1 }
             ui.onNodeWithTag("home-list").performScrollToNode(hasText(note))
             ui.onNodeWithTag("transaction-note", useUnmergedTree = true).assertTextEquals(note)
-            capture("transaction-row.png")
+            assertAmountAlignment()
+            capture("home-transaction-row.png")
             ui.onNode(hasText(note) and hasClickAction()).performClick()
             ui.onNodeWithTag("transaction-details").assertExists()
-            ui.onNodeWithText("Reference API · Estimated").assertExists()
+            ui.onNodeWithText("Last bank rate · Estimated").assertExists()
             ui.onNodeWithText("Effective account rate", substring = true).assertDoesNotExist()
             capture("transaction-details.png")
             ui.onNodeWithTag("transaction-more-details").performClick()
-            ui.onNodeWithText("Effective account rate", substring = true).assertExists()
-            capture("transaction-details-expanded.png")
+            ui.onNodeWithText("Effective account rate · 1 USD = 106.8211 RSD").assertExists()
+            ui.onNodeWithText("Last confirmed bank rate · 1 USD ≈ 106.8047 RSD").assertExists()
+            assertEquals(exchange, runBlocking { repo.dao.entry(expenseId)?.accountRate })
+            capture("formatted-exchange-rates.png")
             ui.onNodeWithTag("transaction-more-details").performClick()
             ui.onNodeWithText("Effective account rate", substring = true).assertDoesNotExist()
             ui.onNodeWithContentDescription("Close").performClick()
+            ui.onNodeWithTag("tab-history").performClick()
+            ui.onNodeWithTag("history-list").performScrollToNode(hasTestTag("expand-all-groups"))
+            ui.onNodeWithTag("expand-all-groups").performClick()
+            ui.onNodeWithTag("history-list").performScrollToNode(hasText(note))
+            assertAmountAlignment()
+            capture("transactions-row.png")
+            ui.onNodeWithTag("tab-home").performClick()
 
             ui.onNodeWithTag("home-list").performScrollToNode(hasTestTag("template-shortcut"))
             ui.onNodeWithTag("template-shortcut").performClick()
@@ -102,12 +118,74 @@ class QuickEntryUiTest {
             ui.onNodeWithText("Add").performClick()
             ui.onNodeWithContentDescription("Bread").performClick()
             ui.onNodeWithText("1 of 3 items purchased").assertExists()
-            capture("shopping-checklist.png")
+            ui.waitUntil(6_000) { !vm.busy.value }
+            val planning = requireNotNull(vm.state.value.ledger.plans.find { it.kind == PlanKind.SHOPPING_LIST })
+            fun products() = shoppingItems(vm.state.value.ledger.plans, planning.id).map { it.second.name }
+            val checklist = ui.onNodeWithTag("shopping-checklist")
+            val origin = checklist.getUnclippedBoundsInRoot()
+            fun position(name: String) = ui.onNodeWithText(name).getUnclippedBoundsInRoot().let { bounds ->
+                with(ui.density) { Offset((bounds.left - origin.left + 12.dp).toPx(),
+                    ((bounds.top + bounds.bottom) / 2f - origin.top).toPx()) }
+            }
+            val apple = position("Apples")
+            val milk = position("Milk")
+            checklist.performTouchInput { down(apple) }
+            ui.mainClock.advanceTimeBy(650)
+            checklist.performTouchInput { moveTo(milk - Offset(0f, 16f)) }
+            ui.onNodeWithTag("shopping-dragged-product", useUnmergedTree = true).assertExists()
+            capture("shopping-dragging.png")
+            checklist.performTouchInput { up() }
+            ui.waitUntil(6_000) { products() == listOf("Apples", "Milk", "Bread") }
+            ui.onNodeWithText("1 of 3 items purchased").assertExists()
+            capture("shopping-reordered.png")
             ui.onNodeWithContentDescription("Bread").performClick()
             ui.onNodeWithText("0 of 3 items purchased").assertExists()
+            ui.waitUntil(6_000) { products() == listOf("Apples", "Bread", "Milk") }
+
+            runBlocking { vm.shopping.addProducts(budget.id, planning.id, (4..27).joinToString("\n") { "Product $it" }) }
+            ui.waitUntil(6_000) { products().size == 27 }
+            val first = position("Apples")
+            checklist.performTouchInput { down(first) }
+            ui.mainClock.advanceTimeBy(650)
+            checklist.performTouchInput { moveTo(Offset(first.x, height - 12f)) }
+            ui.waitUntil(10_000) { ui.onAllNodesWithText("Product 27").fetchSemanticsNodes().isNotEmpty() }
+            checklist.performTouchInput { up() }
+            ui.waitUntil(6_000) { products().last() == "Apples" }
+
+            val longAccount = "Everyday cash and emergency reserve account"
+            val large = "1234567890123456.78"
+            runBlocking {
+                repo.dao.put(wallet.copy(name = longAccount))
+                repo.dao.put(Entry(id(), budget.id, wallet.id, null, EntryType.TRANSFER, large, "RSD", "RSD", "RSD",
+                    today.toString(), accountAmount = large, destinationId = card.id, destinationAmount = "10500",
+                    destinationCurrency = "USD", transferRate = "0.000000000008505"))
+            }
+            vm.filters.value = Filters()
+            ui.waitUntil(6_000) { vm.state.value.entries.any { it.type == EntryType.TRANSFER } }
+            ui.onNodeWithTag("tab-history").performClick()
+            ui.onNodeWithTag("history-list").performScrollToNode(hasTestTag("expand-all-groups"))
+            ui.onNodeWithTag("expand-all-groups").performClick()
+            val largeText = "1,234,567,890,123,456.78 RSD"
+            ui.onNodeWithTag("history-list").performScrollToNode(hasText(largeText))
+            val transfer = hasTestTag("transaction-row") and hasAnyDescendant(hasText(largeText))
+            ui.onNode(transfer and hasAnyDescendant(hasText("$longAccount → Bakai bank Visa")), useUnmergedTree = true)
+                .assertExists()
+            ui.onNode(hasTestTag("transaction-note") and hasAnyAncestor(transfer), useUnmergedTree = true)
+                .assertDoesNotExist()
+            ui.onNode(hasText("10,500.00 USD") and hasAnyAncestor(transfer), useUnmergedTree = true).assertExists()
         } finally {
             if (previous != null && !screenshots()) runBlocking { repo.preferences { previous } }
         }
+    }
+
+    private fun assertAmountAlignment() {
+        val row = ui.onNodeWithTag("transaction-row", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val amounts = ui.onNodeWithTag("transaction-amount-column", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val inAmount = hasAnyAncestor(hasTestTag("transaction-amount-column"))
+        val primary = ui.onNode(hasText("−1,660.00 RSD") and inAmount, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val secondary = ui.onNode(hasText("≈ −15.54 USD") and inAmount, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        for (right in listOf(amounts.right, primary.right, secondary.right))
+            assertTrue("Expected right edge ${row.right}, got $right", kotlin.math.abs((row.right - right).value) < 1f)
     }
 
     private fun section(name: String) {

@@ -63,6 +63,7 @@
     <string name="quick_widget_template_missing">This expense template is no longer available.</string>
     <string name="quick_widget_no_budgets">Create a budget or sign in to access a budget you can edit.</string>
     <string name="quick_widget_account">Default expense account</string>
+    <string name="quick_widget_currency">Default expense currency</string>
     <string name="quick_widget_no_account">Use the editor default</string>
     <string name="quick_widget_show_amounts">Show template amounts</string>
     <string name="quick_widget_favorites">Show favorites instead of recent templates</string>

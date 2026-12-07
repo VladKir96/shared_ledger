@@ -63,6 +63,7 @@
     <string name="quick_widget_template_missing">Ovaj šablon troška više nije dostupan.</string>
     <string name="quick_widget_no_budgets">Napravite budžet ili se prijavite da pristupite budžetu koji možete da uređujete.</string>
     <string name="quick_widget_account">Podrazumevani račun za troškove</string>
+    <string name="quick_widget_currency">Podrazumevana valuta troška</string>
     <string name="quick_widget_no_account">Koristi podrazumevani račun iz unosa</string>
     <string name="quick_widget_show_amounts">Prikaži iznose šablona</string>
     <string name="quick_widget_favorites">Prikaži omiljene umesto nedavnih šablona</string>

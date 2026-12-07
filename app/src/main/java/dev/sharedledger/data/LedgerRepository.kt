@@ -415,7 +415,8 @@ class LedgerRepository @Inject constructor(val db: LedgerDatabase, private val r
     }
 
     internal suspend fun store(budget: Budget, value: LedgerRecord, rateOnly: Boolean = false, imported: Boolean = false,
-                               payment: PaymentOccurrence? = null, adjustmentDayEnd: BigDecimal? = null) {
+                               payment: PaymentOccurrence? = null, adjustmentDayEnd: BigDecimal? = null,
+                               shoppingBase: String? = null) {
         val (kind, encoded) = when (value) {
             is Budget -> { dao.put(value); "budget" to ledgerJson.encodeToString(value) }
             is Account -> { dao.put(value); "account" to ledgerJson.encodeToString(value) }
@@ -434,7 +435,12 @@ class LedgerRepository @Inject constructor(val db: LedgerDatabase, private val r
             val completion = payment?.let { ledgerJson.encodeToJsonElement(it) }
                 ?: if (value is Entry && value.deletedAt == null && pending != null)
                     ledgerJson.parseToJsonElement(pending.body).jsonObject["paymentOccurrence"] else null
+            val shoppingOriginal = shoppingBase?.let {
+                if (pending == null) JsonPrimitive(it) else ledgerJson.parseToJsonElement(pending.body).jsonObject[SHOPPING_BASE]
+            }
             val body = when {
+                shoppingOriginal != null -> JsonObject(ledgerJson.parseToJsonElement(encoded).jsonObject +
+                    (SHOPPING_BASE to shoppingOriginal)).toString()
                 completion != null -> JsonObject(ledgerJson.parseToJsonElement(encoded).jsonObject +
                     ("paymentOccurrence" to completion)).toString()
                 adjustmentDayEnd != null -> JsonObject(ledgerJson.parseToJsonElement(encoded).jsonObject +

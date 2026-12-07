@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -36,7 +37,7 @@ private enum class BudgetInput { RATE, AMOUNT, REFERENCE }
 @Composable
 fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry: Entry?, duplicate: Boolean,
                  feeAccount: String? = null, prefill: Template? = null, payment: Pair<String, LocalDate>? = null,
-                 templateId: String? = null, quick: Boolean = false, defaultAccount: String? = null,
+                 templateId: String? = null, quick: Boolean = false, defaultAccount: String? = null, defaultCurrency: String? = null,
                  onSaved: (() -> Unit)? = null, heading: String? = null, navigateBack: () -> Unit) {
     val budget = state.budget ?: return
     val editing = entry != null && !duplicate
@@ -58,7 +59,7 @@ fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry
     }) }
     var dateText by rememberSaveable { mutableStateOf(if (duplicate) LocalDate.now().toString() else entry?.date ?: LocalDate.now().toString()) }
     val date = LocalDate.parse(dateText)
-    var currencyOverride by rememberSaveable { mutableStateOf(entry?.currency ?: prefill?.currency) }
+    var currencyOverride by rememberSaveable { mutableStateOf(entry?.currency ?: prefill?.currency?.takeIf { it in currencyCodes } ?: defaultCurrency) }
     val currency = if (type == EntryType.TRANSFER) account?.currency ?: budget.currency else currencyOverride ?: account?.currency ?: budget.currency
     var amountText by rememberSaveable { mutableStateOf((entry?.amount ?: prefill?.amount).orEmpty()) }
     var note by rememberSaveable { mutableStateOf(entry?.note ?: prefill?.note ?: if (feeAccount != null) "Bank fee" else "") }
@@ -221,7 +222,7 @@ fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry
                     selectedTemplate = id
                     accountId = template.accountId.takeIf { id -> accounts.any { it.id == id } }
                     categoryId = template.categoryId.takeIf { id -> categories.any { it.id == id } }
-                    currencyOverride = template.currency
+                    currencyOverride = template.currency.takeIf { it in currencyCodes }
                     amountText = template.amount.orEmpty()
                     note = template.note
                     manualAccount = ""
@@ -295,7 +296,11 @@ fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 Select(if (type == EntryType.TRANSFER) "From account" else "Account", accountId, accounts.map { it.id },
                     { accountNames[it] ?: "Choose account" }, Modifier.weight(1f)) {
-                    accountId = it; currencyOverride = null; manualAccount = ""; clearBudgetInput(); clearBankInput()
+                    accountId = it
+                    if (!quick) currencyOverride = null
+                    manualAccount = ""
+                    clearBudgetInput()
+                    clearBankInput()
                     if (destinationId == it) destinationId = null
                 }
                 if (type != EntryType.TRANSFER) Select("Currency", currency, currencyCodes, { it }, Modifier.weight(.65f)) {
@@ -311,6 +316,11 @@ fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry
                     Modifier.fillMaxWidth(), tag = "transfer-received-amount", enabled = allowed,
                     isError = received.isNotBlank() && receivedAmount?.forCurrency(receivedCurrency)?.isBudgetMagnitude() != true,
                     calculatorValue = { it.forCurrency(receivedCurrency).takeIf(BigDecimal::isBudgetMagnitude) })
+                val destinationAmount = receivedAmount?.forCurrency(receivedCurrency)?.takeIf(BigDecimal::isBudgetMagnitude)
+                if (original != null && destinationAmount != null) {
+                    Text(exchangeRateText(effectiveBankRate(original, destinationAmount), currency, receivedCurrency),
+                        style = MaterialTheme.typography.bodySmall)
+                }
             }
             DateButton("", date, Modifier.fillMaxWidth()) { dateText = it.toString(); manualAccount = ""; clearBudgetInput() }
             if (state.ledger.members.isNotEmpty()) {
@@ -329,9 +339,13 @@ fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry
                 TextButton({ showRates = !showRates }) {
                     Text(tr(if (showRates) "Hide manual rate" else "Manual exchange rate"))
                 }
-                if (showRates) OutlinedTextField(manualAccount, { manualAccount = it }, Modifier.fillMaxWidth(), singleLine = true,
-                    label = { Text("Manual $currency → ${pair.accountCurrency}") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                if (showRates) {
+                    OutlinedTextField(manualAccount, { manualAccount = it }, Modifier.fillMaxWidth(), singleLine = true,
+                        label = { Text("Manual $currency → ${pair.accountCurrency}") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                    manualQuote?.let { Text(exchangeRateText(it.value.decimal(), currency, pair.accountCurrency, inverse = inverseRate),
+                        style = MaterialTheme.typography.bodySmall) }
+                }
             }
         }
         Button(::submit, enabled = canSave, modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp).heightIn(min = 50.dp)) {
@@ -340,6 +354,8 @@ fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry
     }
     if (showBudgetRate && budgetPair != null) {
         val quote = budgetSuggestion.quote
+        val displayedRate = budgetPreview?.rate ?: quote?.value.orEmpty().takeUnless { manualBudget }.orEmpty()
+        var rateFocused by remember { mutableStateOf(false) }
         fun cancel() {
             budgetInput = initialBudgetInput
             budgetText = initialBudgetText
@@ -352,10 +368,13 @@ fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
-                        if (budgetInput == BudgetInput.RATE) budgetText else budgetPreview?.rate
-                            ?: quote?.value.orEmpty().takeUnless { manualBudget }.orEmpty(),
+                        when {
+                            budgetInput == BudgetInput.RATE -> budgetText
+                            rateFocused -> displayedRate
+                            else -> displayedRate.toBigDecimalOrNull()?.let { formatExchangeRate(it) }.orEmpty()
+                        },
                         { if (it.length <= 120) { budgetInput = BudgetInput.RATE; budgetText = it } },
-                        Modifier.fillMaxWidth().testTag("budget-rate"), enabled = allowed, singleLine = true,
+                        Modifier.fillMaxWidth().testTag("budget-rate").onFocusChanged { rateFocused = it.isFocused }, enabled = allowed, singleLine = true,
                         label = { Text(stringResource(R.string.editor_budget_rate, budgetPair.budget, budgetPair.original)) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         isError = budgetInput == BudgetInput.RATE && (budgetError || budgetValuation == null)

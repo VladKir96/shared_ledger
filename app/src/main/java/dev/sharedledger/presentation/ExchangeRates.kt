@@ -113,11 +113,7 @@ fun bankSourceLabel(source: BankSource, date: String? = null, priorConfirmation:
 }
 
 fun bankRateText(original: BigDecimal, account: BigDecimal, base: String, target: String, inverse: Boolean): String {
-    val forward = effectiveBankRate(original, account)
-    val rate = if (inverse) inverseBankRate(forward) else forward
-    val rounded = rate.setScale(4, java.math.RoundingMode.HALF_EVEN)
-    val label = if (rounded.signum() > 0) rounded.storage() else rate.round(java.math.MathContext(4)).storage()
-    return if (inverse) "1 $target = $label $base" else "1 $base = $label $target"
+    return exchangeRateText(effectiveBankRate(original, account), base, target, inverse = inverse)
 }
 
 @Composable
@@ -141,22 +137,24 @@ fun RecordedExchangeRates(entry: Entry, currency: String) {
             entry.accountAmount?.decimal()?.takeIf { it.signum() > 0 }?.let {
                 Text("${tr("Effective account rate")} · " + bankRateText(entry.amount.decimal(), it, entry.currency, entry.accountCurrency, true))
             }
-            bank.reference?.let { Text("${tr("Bank reference")} · 1 ${entry.currency} = ${it.value} ${entry.accountCurrency} · ${it.date} · ${it.source}",
+            bank.reference?.let { Text("${tr("Bank reference")} · " + exchangeRateText(it.value.decimal(), entry.currency, entry.accountCurrency, inverse = true) +
+                " · ${it.date} · ${it.source}",
                 style = MaterialTheme.typography.bodySmall) }
             if (bank.source == BankSource.BANK_STALE)
-                entry.accountRate?.let { Text("${tr("Last confirmed bank rate")} · 1 ${entry.currency} = $it ${entry.accountCurrency}",
+                entry.accountRate?.let { Text("${tr("Last confirmed bank rate")} · " +
+                    exchangeRateText(it.decimal(), entry.currency, entry.accountCurrency, inverse = true, approximate = true),
                     style = MaterialTheme.typography.bodySmall) }
             (bank.confirmedAt ?: bank.priorBankConfirmationAt)?.let {
                 Text("${tr("Rate confirmation date")} · ${confirmationDate(it)}", style = MaterialTheme.typography.bodySmall)
             }
         } else entry.accountRateSource?.let {
-            val rate = entry.accountRate?.let { value -> "1 ${entry.currency} = $value ${entry.accountCurrency} · " }.orEmpty()
+            val rate = entry.accountRate?.let { exchangeRateText(it.decimal(), entry.currency, entry.accountCurrency, inverse = true) + " · " }.orEmpty()
             Text("${tr("Recorded account rate")} · $rate${tr(it)} · ${entry.accountRateDate.orEmpty()}",
                 style = MaterialTheme.typography.bodySmall)
         }
     }
     if (entry.currency != entry.budgetCurrency && entry.budgetRate != null) {
-        Text("${tr("Budget valuation rate")} · 1 ${entry.currency} = ${entry.budgetRate} ${entry.budgetCurrency}",
+        Text("${tr("Budget valuation rate")} · " + exchangeRateText(entry.budgetRate.decimal(), entry.currency, entry.budgetCurrency),
             style = MaterialTheme.typography.bodySmall)
         Text("${tr("Rate source")} · ${entry.budgetRateSource?.let { tr(budgetRateLabel(it)) }.orEmpty()} · ${entry.budgetRateDate.orEmpty()}",
             style = MaterialTheme.typography.bodySmall)
@@ -222,7 +220,7 @@ fun CurrencySettings(state: LedgerState, vm: LedgerViewModel) {
                 val observedRate = observed[target]
                 if (observedRate == null) Text("$displayBase → $target · ${tr("Unavailable")}", style = MaterialTheme.typography.bodySmall)
                 else {
-                    Text("1 $displayBase = ${observedRate.value} $target", style = MaterialTheme.typography.titleMedium)
+                    Text(exchangeRateText(observedRate.value.decimal(), displayBase, target), style = MaterialTheme.typography.titleMedium)
                     Text("${LocalDate.parse(observedRate.date).shortDate()} · ${observedRate.source}", style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -240,6 +238,9 @@ fun CurrencySettings(state: LedgerState, vm: LedgerViewModel) {
             }
             DateButton("", LocalDate.parse(dayText), Modifier.fillMaxWidth()) { dayText = it.toString() }
             Field("Units of $quote per 1 $base", rate, { rate = it })
+            parseMoney(rate)?.takeIf { base != quote && it.signum() > 0 }?.let {
+                Text(exchangeRateText(it, base, quote), style = MaterialTheme.typography.bodySmall)
+            }
             Text(tr("Saved rates can be used offline. Existing converted amounts keep their recorded rate."))
             Button({
                 val value = parseMoney(rate)
@@ -252,7 +253,7 @@ fun CurrencySettings(state: LedgerState, vm: LedgerViewModel) {
         if (manual.isNotEmpty()) item { Text(tr("Saved manual rates"), style = MaterialTheme.typography.titleLarge) }
         items(manual, key = { "${it.base}/${it.target}/${it.date}" }) { value ->
             Panel(Modifier.fillMaxWidth()) {
-                Text("1 ${value.base} = ${value.value} ${value.target}")
+                Text(exchangeRateText(value.value.decimal(), value.base, value.target))
                 Text("${LocalDate.parse(value.date).shortDate()} · ${tr(value.source)}", style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -279,10 +280,10 @@ private fun LastBankRatesPanel(state: LedgerState, vm: LedgerViewModel, today: L
             Text("Confirm a cross-currency debit or credit to use its rate on your next transaction.", style = MaterialTheme.typography.bodySmall)
         } else {
             Select("Account and currency pair", selected, pairs, { pair ->
-                "${accounts[pair.account]?.name.orEmpty()} · ${pair.currency} → ${pair.accountCurrency} · ${pair.direction.label()}"
+                "${accounts[pair.account]?.name.orEmpty()} · ${pair.accountCurrency} → ${pair.currency} · ${pair.direction.label()}"
             }, Modifier.fillMaxWidth()) { chosen = it }
             latest?.let {
-                Text("1 ${selected.currency} = ${it.rate.round(java.math.MathContext(8)).storage()} ${selected.accountCurrency}")
+                Text(exchangeRateText(it.rate, selected.currency, selected.accountCurrency, inverse = true))
                 Text("Transaction ${it.day.shortDate()} · Confirmed ${Instant.ofEpochMilli(it.confirmedAt).atZone(ZoneId.systemDefault()).toLocalDate().shortDate()}",
                     style = MaterialTheme.typography.bodySmall)
             }

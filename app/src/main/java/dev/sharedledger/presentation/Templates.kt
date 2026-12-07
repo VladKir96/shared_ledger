@@ -76,7 +76,7 @@ internal fun TemplatesScreen(state: LedgerState, vm: LedgerViewModel) {
                     Column(Modifier.weight(1f)) {
                         Text(displayName,
                             style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(listOfNotNull(tr(template.type.label()), template.amount?.let { money(it.decimal(), template.currency) },
+                        Text(listOfNotNull(tr(template.type.label()), template.amount?.let { money(it.decimal(), template.currencyOr(budget.currency)) },
                             tr(if (record.shared) "Shared" else "Personal")).joinToString(" · "))
                     }
                     if (allowed) {
@@ -137,7 +137,7 @@ internal fun TemplateEditor(
     }
     var account by remember { mutableStateOf(existing?.accountId.orEmpty()) }
     var category by remember { mutableStateOf(existing?.categoryId.orEmpty()) }
-    var currency by remember { mutableStateOf(existing?.currency ?: budget.currency) }
+    var currency by remember { mutableStateOf(existing?.currencyOr(budget.currency) ?: budget.currency) }
     var amount by remember { mutableStateOf(existing?.amount.orEmpty()) }
     var note by remember { mutableStateOf(existing?.note.orEmpty()) }
     var shared by remember { mutableStateOf(visible) }
