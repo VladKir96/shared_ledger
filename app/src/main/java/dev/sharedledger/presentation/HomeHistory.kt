@@ -125,8 +125,15 @@ fun HomeScreen(state: LedgerState, vm: LedgerViewModel, openEntry: (Entry) -> Un
                         Text(tr("Recent activity"), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                         TextButton({ openHistory(null, null) }) { Text(tr("View all")) }
                     }
-                    if (state.entries.isEmpty()) EmptyMessage(tr("No transactions in this period"), tr("Add an expense or income to get started."))
-                    state.entries.take(5).forEach { EntryRow(it, state.ledger, budget.currency) { openEntry(it) } }
+                    if (state.entries.isEmpty()) {
+                        EmptyMessage(tr("No transactions in this period"), tr("Add an expense or income to get started."))
+                    } else Column {
+                        state.entries.take(5).forEachIndexed { index, entry ->
+                            if (index > 0) HorizontalDivider(Modifier.testTag("transaction-divider"),
+                                thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                            EntryRow(entry, state.ledger, budget.currency) { openEntry(entry) }
+                        }
+                    }
                 }
             }
         }

@@ -18,10 +18,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import dev.sharedledger.data.*
@@ -146,7 +148,8 @@ fun EntryRow(entry: Entry, ledger: Ledger, budgetCurrency: String = entry.budget
     val amounts = transactionAmounts(entry, budgetCurrency)
     val lines = transactionAmountLabels(amounts, entry.type, budgetCurrency)
     val date = LocalDate.parse(entry.date).shortDate()
-    val pending = !isTransfer && entry.accountAmount == null && amounts.primary != null
+    val pending = if (!isTransfer && entry.accountAmount == null && amounts.primary != null)
+        tr("Account conversion pending") else null
     val name = category?.name ?: tr(when {
         isAdjustment -> "Balance adjustment"
         isTransfer -> "Transfer"
@@ -160,51 +163,77 @@ fun EntryRow(entry: Entry, ledger: Ledger, budgetCurrency: String = entry.budget
     val accounts = listOfNotNull(account?.name, dest?.name).joinToString(" → ")
     val compact = MaterialTheme.typography.bodySmall
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Column(Modifier.fillMaxWidth().testTag("transaction-row").then(interaction).padding(vertical = 7.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val measure = rememberTextMeasurer()
-            val density = LocalDensity.current
-            val primaryStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
-            val secondaryStyle = MaterialTheme.typography.labelSmall
-            val maxAmountWidth = maxWidth * .57f
-            val minimumTwoColumnWidth = if (accountStatus == null) 245.dp else 280.dp
-            val stack = maxWidth / density.fontScale < minimumTwoColumnWidth ||
-                with(density) { measure.measure(lines.first(), primaryStyle, softWrap = false).size.width.toDp() } > maxAmountWidth ||
-                lines.drop(1).any { with(density) { measure.measure(it, secondaryStyle, softWrap = false).size.width.toDp() } > maxAmountWidth }
-            val description: @Composable (Modifier) -> Unit = { modifier ->
-                Row(modifier, verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CategoryMark(mark, category?.color ?: 0xFF719681, Modifier.size(36.dp))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(name, fontWeight = FontWeight.SemiBold)
-                        if (accounts.isNotBlank()) Text(accounts, color = muted, style = compact)
-                        payer?.let { Text(it, color = muted, style = compact) }
-                    }
+    val iconSize = 36.dp
+    val gap = 8.dp
+    val textInset = iconSize + gap
+    val noteStyle = MaterialTheme.typography.bodyMedium
+    val note = entry.note.takeIf { it.isNotBlank() }
+    BoxWithConstraints(Modifier.fillMaxWidth().testTag("transaction-row").then(interaction).padding(vertical = 10.dp)) {
+        val measure = rememberTextMeasurer()
+        val density = LocalDensity.current
+        val primaryStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+        val secondaryStyle = MaterialTheme.typography.labelSmall
+        val maximumAmountWidth = maxWidth * .57f
+        fun textWidth(text: String, style: TextStyle) =
+            with(density) { measure.measure(text, style, softWrap = false).size.width.toDp() }
+        val secondaryWidth = lines.drop(1).maxOfOrNull { textWidth(it, secondaryStyle) } ?: 0.dp
+        val monetaryWidth = maxOf(textWidth(lines.first(), primaryStyle), secondaryWidth)
+        val minimumTwoColumnWidth = if (accountStatus == null) 245.dp else 280.dp
+        val stack = maxWidth / density.fontScale < minimumTwoColumnWidth || monetaryWidth > maximumAmountWidth
+        val detailWidth = listOfNotNull(date, accountStatus, pending).maxOf { textWidth(it, secondaryStyle) }
+        val amountWidth = maxOf(monetaryWidth, detailWidth).coerceAtMost(maximumAmountWidth)
+        val noteWidth = maxWidth - textInset
+        val inlineNoteWidth = noteWidth - gap - amountWidth
+        val spanNote = if (!stack && note != null) {
+            with(density) {
+                val inlineLines = measure.measure(note, noteStyle,
+                    constraints = Constraints(maxWidth = inlineNoteWidth.roundToPx().coerceAtLeast(1))).lineCount
+                val wideLines = measure.measure(note, noteStyle,
+                    constraints = Constraints(maxWidth = noteWidth.roundToPx().coerceAtLeast(1))).lineCount
+                inlineLines > wideLines
+            }
+        } else false
+        val description: @Composable (Modifier) -> Unit = { modifier ->
+            Row(modifier, horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.Top) {
+                CategoryMark(mark, category?.color ?: 0xFF719681, Modifier.size(iconSize))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(name, fontWeight = FontWeight.SemiBold)
+                    if (accounts.isNotBlank()) Text(accounts, color = muted, style = compact)
+                    payer?.let { Text(it, color = muted, style = compact) }
+                    if (note != null && !spanNote) TransactionNote(note)
                 }
             }
-            if (stack) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        }
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (stack) {
                 description(Modifier.fillMaxWidth())
                 EntryAmounts(lines, entry.type, date, accountStatus, pending, Modifier.align(Alignment.End))
-            } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.Top) {
-                description(Modifier.weight(1f))
-                EntryAmounts(lines, entry.type, date, accountStatus, pending, Modifier.widthIn(max = maxAmountWidth))
+            } else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap),
+                    verticalAlignment = Alignment.Top) {
+                    description(Modifier.weight(1f))
+                    EntryAmounts(lines, entry.type, date, accountStatus, pending, Modifier.width(amountWidth))
+                }
+                if (note != null && spanNote) TransactionNote(note, Modifier.padding(start = textInset))
             }
         }
-        if (entry.note.isNotBlank()) Text(entry.note, Modifier.fillMaxWidth().testTag("transaction-note"),
-            style = MaterialTheme.typography.bodyMedium)
     }
 }
 
 @Composable
+private fun TransactionNote(note: String, modifier: Modifier = Modifier) {
+    Text(note, modifier.fillMaxWidth().testTag("transaction-note"), style = MaterialTheme.typography.bodyMedium)
+}
+
+@Composable
 private fun EntryAmounts(lines: List<String>, type: EntryType, date: String, accountStatus: String?,
-                         pending: Boolean, modifier: Modifier) {
+                         pending: String?, modifier: Modifier) {
     Column(modifier.testTag("transaction-amount-column"), horizontalAlignment = Alignment.End) {
         TransactionAmountLines(lines, type)
         val style = MaterialTheme.typography.labelSmall
         val muted = MaterialTheme.colorScheme.onSurfaceVariant
         Text(date, color = muted, style = style, textAlign = TextAlign.End)
-        if (pending) Text(tr("Account conversion pending"), color = MaterialTheme.colorScheme.error,
+        if (pending != null) Text(pending, color = MaterialTheme.colorScheme.error,
             style = style, textAlign = TextAlign.End)
         accountStatus?.let { Text(it, color = muted, style = style, textAlign = TextAlign.End) }
     }
