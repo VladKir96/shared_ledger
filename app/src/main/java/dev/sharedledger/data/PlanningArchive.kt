@@ -9,7 +9,9 @@ internal fun PlanningRecord.matchesArchivedKind(kind: String): Boolean =
     this.kind == kind || this.kind == PlanKind.ALLOCATION && kind == PlanKind.CONTRIBUTION && read<GoalAllocation>().legacy != null
 
 internal fun PlanningRecord.references(): Map<String, String> = when (kind) {
-    PlanKind.TEMPLATE -> read<Template>().let { mapOf("account" to it.accountId, "category" to it.categoryId) }
+    PlanKind.TEMPLATE -> read<Template>().let {
+        listOfNotNull("category" to it.categoryId, it.accountId.takeIf(String::isNotBlank)?.let { id -> "account" to id }).toMap()
+    }
     PlanKind.LIMIT -> mapOf("category" to read<SpendingLimit>().categoryId)
     PlanKind.GOAL -> read<SavingsGoal>().accountId?.let { mapOf("account" to it) }.orEmpty()
     PlanKind.CONTRIBUTION -> read<GoalContribution>().let {

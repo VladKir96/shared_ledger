@@ -50,7 +50,7 @@ object PlanKind {
 
 @Serializable
 data class Template(
-    val name: String = "", val type: EntryType, val categoryId: String, val accountId: String,
+    val name: String = "", val type: EntryType, val categoryId: String, val accountId: String = "",
     val currency: String = "", val amount: String? = null, val note: String = "",
     val favorite: Boolean = true, val order: Int = 0, val icon: String? = null
 )

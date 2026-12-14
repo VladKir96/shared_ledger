@@ -52,8 +52,8 @@ internal data class WidgetConfig(
     val favorites: Boolean = false,
     val defaultCurrency: String? = null
 ) {
-    fun expenseCurrency(budgetCurrency: String, template: Template? = null): String {
-        val fallback = defaultCurrency?.takeIf { it in currencyCodes } ?: budgetCurrency
+    fun expenseCurrency(budgetCurrency: String, template: Template? = null, general: String? = null): String {
+        val fallback = defaultCurrency?.takeIf { it in currencyCodes } ?: general?.takeIf { it in currencyCodes } ?: budgetCurrency
         return template?.currencyOr(fallback) ?: fallback
     }
 }
@@ -61,7 +61,8 @@ internal data class WidgetConfig(
 @Singleton
 @OptIn(ExperimentalCoroutinesApi::class)
 class QuickExpenseWidgets @Inject constructor(
-    @ApplicationContext private val context: Context, private val repository: LedgerRepository, private val auth: CloudAuth
+    @ApplicationContext private val context: Context, private val repository: LedgerRepository, private val auth: CloudAuth,
+    private val budgetPreferences: BudgetPreferences
 ) {
     private val store = context.getSharedPreferences("quick-expense-widgets", Context.MODE_PRIVATE)
     private val manager = AppWidgetManager.getInstance(context)
@@ -77,7 +78,7 @@ class QuickExpenseWidgets @Inject constructor(
     fun start() {
         scope.launch {
             auth.restore()
-            combine(repository.principal, repository.db.invalidationTracker.createFlow(*tables)) { _, _ -> Unit }
+            combine(repository.principal, repository.db.invalidationTracker.createFlow(*tables), budgetPreferences.changes) { _, _, _ -> Unit }
                 .conflate().collect { refreshAll() }
         }
     }
@@ -159,7 +160,7 @@ class QuickExpenseWidgets @Inject constructor(
                         suggestedTemplateName(template.note, category?.name, translated(local, "Transaction template"))
                     }
                     val amount = template.amount?.takeIf { config.showAmounts }
-                        ?.let { money(it.decimal(), config.expenseCurrency(budget.currency, template), local.resources.configuration.locales[0]) }
+                        ?.let { money(it.decimal(), config.expenseCurrency(budget.currency, template, budgetPreferences.get(user, budget.id).expense.currency), local.resources.configuration.locales[0]) }
                     WidgetTemplate(record.id, name, amount, categoryIcon(local, category?.icon ?: "more"))
                 }
         } else emptyList()

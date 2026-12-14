@@ -108,10 +108,10 @@ class PaymentCashFlowUiTest {
             ui.onNodeWithTag("payment-currency-breakdown").assertDoesNotExist()
             select("Income", "All types")
             select("Partner fixture", "All members")
-            select("All", "Completed")
+            select("All", "Paid / Received")
             verifySummary("4,000.00 RSD", completed = 1, remaining = 0, overdue = 0)
             ui.onNodeWithTag("payment-currency-breakdown").assertDoesNotExist()
-            select("Completed", "All")
+            select("Paid / Received", "All")
 
             val missingDay = first.plusDays(4).toString()
             runBlocking { repo.dao.put(plan(id(), "Travel plan", expense, "CHF", "5", partner, LocalDate.parse(missingDay))) }

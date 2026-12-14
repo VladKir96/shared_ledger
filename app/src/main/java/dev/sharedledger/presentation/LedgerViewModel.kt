@@ -42,7 +42,7 @@ internal data class PushDestination(
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class LedgerViewModel @Inject constructor(val repository: LedgerRepository, val auth: CloudAuth, val sync: SyncEngine, val recurring: Recurring, val portability: Portability,
-    val planning: Planning, val shopping: Shopping,
+    val planning: Planning, val shopping: Shopping, val budgetPreferences: BudgetPreferences,
     val rates: Rates, val rateRefresh: RateRefresh, val rateNetwork: RateNetwork, val push: PushNotifications, val planningNotices: PlanningNotices, val paymentNotifications: PaymentNotifications, val updates: AppUpdates) : ViewModel() {
     private val events = Channel<String>(Channel.BUFFERED)
     val messages = events.receiveAsFlow()

@@ -21,6 +21,9 @@ internal fun RecentTemplates(state: LedgerState, vm: LedgerViewModel, type: Entr
     val choices = remember(state.ledger, budget, type) { state.ledger.eligibleTemplates(budget, type) }
     if (choices.isEmpty() || budget.role == Role.VIEWER) return
     val user by vm.repository.principal.collectAsStateWithLifecycle()
+    val defaultCurrency = remember(user, budget.id, type) {
+        vm.budgetPreferences.get(user, budget.id).transaction(type).currency?.takeIf { it in currencyCodes } ?: budget.currency
+    }
     val usages by remember(budget.id, user) {
         vm.repository.dao.templateUsage(budget.id, templatePrincipal(user))
     }.collectAsStateWithLifecycle(emptyList())
@@ -34,12 +37,12 @@ internal fun RecentTemplates(state: LedgerState, vm: LedgerViewModel, type: Entr
         if (quick.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items(quick, key = { it.first.id }) { (record, template) ->
                 OutlinedButton({ onUse(record.id, template) }, Modifier.widthIn(max = 200.dp), contentPadding = PaddingValues(6.dp)) {
-                    TemplateChoice(state.ledger, template, budget.currency)
+                    TemplateChoice(state.ledger, template, defaultCurrency)
                 }
             }
         }
     }
-    if (open) TemplatePicker(state.ledger, choices, budget.currency, dismiss = { open = false }) { id, item ->
+    if (open) TemplatePicker(state.ledger, choices, defaultCurrency, dismiss = { open = false }) { id, item ->
         open = false
         onUse(id, item)
     }

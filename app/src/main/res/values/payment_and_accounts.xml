@@ -1,0 +1,28 @@
+<resources>
+    <string name="budget_ui_transaction_defaults">Transaction defaults</string>
+    <string name="budget_ui_transaction_defaults_hint">Accounts and currencies for new transactions</string>
+    <string name="budget_ui_default_expense_account">Default expense account</string>
+    <string name="budget_ui_default_expense_currency">Default expense currency</string>
+    <string name="budget_ui_default_income_account">Default income account</string>
+    <string name="budget_ui_default_income_currency">Default income currency</string>
+    <string name="budget_ui_reset_defaults">Reset to defaults</string>
+    <string name="budget_ui_no_preference">No preference</string>
+    <string name="budget_ui_paid">Paid</string>
+    <string name="budget_ui_due_today">Due today</string>
+    <string name="budget_ui_closed_filter">Paid / Received</string>
+    <string name="budget_ui_payment_actions">Payment actions</string>
+    <string name="budget_ui_view_linked_transaction">View linked transaction</string>
+    <string name="budget_ui_duplicate_payment">Duplicate payment</string>
+    <string name="budget_ui_review_date">I reviewed the new payment date</string>
+    <string name="budget_ui_future_date">Choose today or a future date.</string>
+    <string name="budget_ui_valid_end">Choose a valid end date or clear it.</string>
+    <string name="budget_ui_review_members">Review the assignment and reminder recipients. Some members no longer have access.</string>
+    <string name="budget_ui_time_zone">Time zone</string>
+    <string name="budget_ui_total_savings">Total savings</string>
+    <string name="budget_ui_display_currency">Display currency</string>
+    <string name="budget_ui_savings_pending">Partial total · Some account movements are awaiting conversion.</string>
+    <string name="budget_ui_negative_balances">Negative balances</string>
+    <string name="budget_ui_positive_distribution">Positive balances by currency</string>
+    <string name="payment_marker_count">%1$s (%2$d)</string>
+    <string name="savings_missing_rates">Partial total · Exchange rates unavailable for %1$s.</string>
+</resources>

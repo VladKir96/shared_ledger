@@ -18,7 +18,7 @@ internal fun Ledger.eligibleTemplates(budget: Budget, type: EntryType): List<Pai
     val categories = categories.filter { !it.archived && it.type == type }.mapTo(hashSetOf(), Category::id)
     return plans.asSequence().filter { it.kind == PlanKind.TEMPLATE && it.deletedAt == null && it.visibleIn(budget) }
         .map { it to it.read<Template>() }
-        .filter { (_, template) -> template.type == type && template.accountId in accounts && template.categoryId in categories }
+        .filter { (_, template) -> template.type == type && (template.accountId.isBlank() || template.accountId in accounts) && template.categoryId in categories }
         .sortedWith(compareBy({ it.second.order }, { it.first.createdAt })).toList()
 }
 

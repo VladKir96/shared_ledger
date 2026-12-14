@@ -105,6 +105,14 @@ interface LedgerDao {
             AND q.source != 'Manual' AND CAST(q.value AS REAL) > 0)
         ORDER BY r.date DESC, (r.target = :target) DESC, (r.source = 'Frankfurter') DESC, r.fetchedAt DESC""")
     fun latestForecastRates(target: String, sources: List<String>, day: String): Flow<List<Rate>>
+    @Query("""SELECT r.* FROM rates r
+        WHERE (r.base IN (:currencies) OR r.target IN (:currencies))
+        AND r.date <= :day AND r.source != 'Manual' AND CAST(r.value AS REAL) > 0
+        AND r.date = (SELECT max(q.date) FROM rates q
+            WHERE q.base = r.base AND q.target = r.target AND q.date <= :day
+            AND q.source != 'Manual' AND CAST(q.value AS REAL) > 0)
+        ORDER BY r.date DESC, (r.source = 'Frankfurter') DESC, r.fetchedAt DESC, r.base, r.target""")
+    fun latestReferenceEdges(currencies: List<String>, day: String): Flow<List<Rate>>
     @Query("""SELECT r.* FROM rates r WHERE r.base = :base AND r.target IN (:targets) AND r.source != 'Manual'
         AND r.date = (SELECT max(q.date) FROM rates q
             WHERE q.base = r.base AND q.target = r.target AND q.date <= :day AND q.source != 'Manual')

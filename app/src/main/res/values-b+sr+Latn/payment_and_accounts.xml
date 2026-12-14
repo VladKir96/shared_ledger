@@ -1,0 +1,28 @@
+<resources>
+    <string name="budget_ui_transaction_defaults">Podrazumevano za transakcije</string>
+    <string name="budget_ui_transaction_defaults_hint">Računi i valute za nove transakcije</string>
+    <string name="budget_ui_default_expense_account">Podrazumevani račun za troškove</string>
+    <string name="budget_ui_default_expense_currency">Podrazumevana valuta troška</string>
+    <string name="budget_ui_default_income_account">Podrazumevani račun za prihode</string>
+    <string name="budget_ui_default_income_currency">Podrazumevana valuta prihoda</string>
+    <string name="budget_ui_reset_defaults">Vrati podrazumevano</string>
+    <string name="budget_ui_no_preference">Bez podešavanja</string>
+    <string name="budget_ui_paid">Plaćeno</string>
+    <string name="budget_ui_due_today">Dospelo danas</string>
+    <string name="budget_ui_closed_filter">Plaćeno / Primljeno</string>
+    <string name="budget_ui_payment_actions">Radnje za plaćanje</string>
+    <string name="budget_ui_view_linked_transaction">Prikaži povezanu transakciju</string>
+    <string name="budget_ui_duplicate_payment">Dupliraj plaćanje</string>
+    <string name="budget_ui_review_date">Proverio/la sam novi datum plaćanja</string>
+    <string name="budget_ui_future_date">Izaberite današnji ili budući datum.</string>
+    <string name="budget_ui_valid_end">Izaberite važeći datum završetka ili ga obrišite.</string>
+    <string name="budget_ui_review_members">Proverite zaduženje i primaoce podsetnika. Neki članovi više nemaju pristup.</string>
+    <string name="budget_ui_time_zone">Vremenska zona</string>
+    <string name="budget_ui_total_savings">Ukupna ušteđevina</string>
+    <string name="budget_ui_display_currency">Valuta prikaza</string>
+    <string name="budget_ui_savings_pending">Delimičan zbir · Neke promene na računima čekaju konverziju.</string>
+    <string name="budget_ui_negative_balances">Negativna stanja</string>
+    <string name="budget_ui_positive_distribution">Pozitivna stanja po valutama</string>
+    <string name="payment_marker_count">%1$s (%2$d)</string>
+    <string name="savings_missing_rates">Delimičan zbir · Nedostaju kursevi za %1$s.</string>
+</resources>

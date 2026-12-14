@@ -80,6 +80,8 @@ class QuickExpenseActivity : AppCompatActivity() {
 
         val (budget, ledger) = target
         val choices = remember(ledger, budget) { ledger.eligibleTemplates(budget, EntryType.EXPENSE) }
+        val principal by vm.repository.principal.collectAsStateWithLifecycle()
+        val general = remember(principal, budget.id) { vm.budgetPreferences.get(principal, budget.id).expense }
         var selectedId by rememberSaveable { mutableStateOf(template) }
         val selected = choices.find { it.first.id == selectedId }
         val confirmed = tr("Transaction saved")
@@ -87,13 +89,13 @@ class QuickExpenseActivity : AppCompatActivity() {
             Box(Modifier.fillMaxSize().padding(padding).imePadding()) {
                 when {
                     selectedId != null && selected == null -> WidgetError(R.string.quick_widget_template_missing, ::returnToLauncher)
-                    selectedId == null && mode == QuickExpenseWidgets.ALL -> TemplatePicker(ledger, choices, config.expenseCurrency(budget.currency), ::returnToLauncher) { id, _ ->
+                    selectedId == null && mode == QuickExpenseWidgets.ALL -> TemplatePicker(ledger, choices, config.expenseCurrency(budget.currency, general = general.currency), ::returnToLauncher) { id, _ ->
                         selectedId = id
                     }
                     else -> EditorScreen(
                         LedgerState(budget = budget, ledger = ledger, preferences = preferences), vm, EntryType.EXPENSE,
                         entry = null, duplicate = false, prefill = selected?.second, templateId = selected?.first?.id,
-                        defaultAccount = config.accountId, defaultCurrency = config.expenseCurrency(budget.currency, selected?.second),
+                        defaultAccount = config.accountId, defaultCurrency = config.defaultCurrency,
                         quick = true, heading = budget.name,
                         onSaved = {
                             Toast.makeText(this@QuickExpenseActivity, confirmed, Toast.LENGTH_SHORT).show()

@@ -52,6 +52,10 @@ class Rates @Inject constructor(private val db: LedgerDatabase, private val prov
             quotes.toMap()
         }
 
+    internal fun observeSavingsRates(target: String, sources: Set<String>, today: LocalDate) =
+        dao.latestReferenceEdges((sources + target).sorted(), today.toString())
+            .map { savingsQuotes(target, sources, it) }
+
     internal suspend fun refreshForecast(target: String, sources: Set<String>, today: LocalDate) {
         val foreign = sources - target
         for (batch in foreign.sorted().chunked(24)) {
@@ -85,10 +89,6 @@ class Rates @Inject constructor(private val db: LedgerDatabase, private val prov
         return if (inverseQuote != null && (directQuote == null || inverseQuote.date > directQuote.date)) inverseQuote.quote(true)
             else directQuote?.quote(false)
     }
-
-    private fun Rate.quote(invert: Boolean): RateQuote = if (invert) {
-        RateQuote(BigDecimal.ONE.divide(value.decimal(), MathContext.DECIMAL128).storage(), date, "$source (inverse)")
-    } else RateQuote(value, date, source)
 
     suspend fun convert(amount: BigDecimal, base: String, target: String, day: LocalDate, allowOlder: Boolean = false): Conversion? =
         cached(base, target, day, allowOlder)?.let { Conversion(it.convert(amount, target), it.value, it.date, it.source) }
@@ -171,4 +171,35 @@ class Rates @Inject constructor(private val db: LedgerDatabase, private val prov
                 retry = missing.any { it in temporary } || suppressed.values.any { it?.retryable == true }, downloaded = downloaded)
         }
     }
+}
+
+private fun Rate.quote(invert: Boolean): RateQuote = if (invert) {
+    RateQuote(BigDecimal.ONE.divide(value.decimal(), MathContext.DECIMAL128).storage(), date, "$source (inverse)")
+} else RateQuote(value, date, source)
+
+internal fun savingsQuotes(target: String, sources: Set<String>, rates: List<Rate>): Map<String, RateQuote> {
+    val directed = mutableMapOf<Pair<String, String>, RateQuote>()
+    for (rate in rates) {
+        if (rate.source == MANUAL_RATE || rate.value.toBigDecimalOrNull()?.signum() != 1) continue
+        for (inverse in listOf(false, true)) {
+            val edge = if (inverse) rate.target to rate.base else rate.base to rate.target
+            val cached = directed[edge]
+            if (cached == null || rate.date > cached.date ||
+                rate.date == cached.date && !inverse && cached.source.endsWith(" (inverse)")) {
+                directed[edge] = rate.quote(inverse)
+            }
+        }
+    }
+    val bridges = directed.keys.filter { it.second == target }.map { it.first }.sorted()
+    return (sources - target).mapNotNull { source ->
+        val direct = directed[source to target]
+        val cross = bridges.asSequence().filter { it != source }.mapNotNull { bridge ->
+            val first = directed[source to bridge] ?: return@mapNotNull null
+            val second = directed.getValue(bridge to target)
+            RateQuote(first.value.decimal().multiply(second.value.decimal(), MathContext.DECIMAL128).storage(),
+                minOf(first.date, second.date), "${first.source} / ${second.source}")
+        }.maxByOrNull { it.date }
+        val newest = if (direct == null || cross != null && cross.date > direct.date) cross else direct
+        newest?.let { source to it }
+    }.toMap()
 }

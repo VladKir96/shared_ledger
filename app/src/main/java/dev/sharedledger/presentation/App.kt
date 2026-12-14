@@ -150,7 +150,7 @@ fun LedgerApp(vm: LedgerViewModel, link: android.net.Uri? = null, clearLink: () 
                             vm.filters.value = Filters(category = category, type = EntryType.EXPENSE)
                             vm.period.value = Period(PeriodMode.CUSTOM, custom = range)
                             go("history")
-                        })
+                        }, onEntry = { entryDetails = it.id })
                 }
                 composable("payment-notice/{budget}/{payment}/{due}") { back ->
                     val budget = back.arguments?.getString("budget")
@@ -168,7 +168,8 @@ fun LedgerApp(vm: LedgerViewModel, link: android.net.Uri? = null, clearLink: () 
                         if (state.budget?.id == budget && payment != null && due != null) {
                             PaymentsScreen(state, vm,
                                 focus = (payment to due).takeIf { showDetails && lifecycle == Lifecycle.State.RESUMED },
-                                clearFocus = { showDetails = false }
+                                clearFocus = { showDetails = false },
+                                openEntry = { entryDetails = it.id }
                             ) { id, type, day -> edit(type, payment = id, due = day) }
                         } else Text(paymentUnavailable, Modifier.padding(18.dp))
                     }

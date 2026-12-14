@@ -42,6 +42,7 @@ class BudgetValuationUiTest {
         try {
             await(hasText(budget.name))
             click(ui.onNodeWithTag("add-income"))
+            chooseUsd()
             replace("transaction-amount", "100")
             ui.onNodeWithTag("budget-rate").assertDoesNotExist()
             openRate()
@@ -72,6 +73,7 @@ class BudgetValuationUiTest {
             org.junit.Assert.assertEquals("100", recorded.accountAmount)
             org.junit.Assert.assertEquals("11400", recorded.budgetAmount)
             click(ui.onNodeWithTag("add-income"))
+            chooseUsd()
             replace("transaction-amount", "200")
             ui.onNodeWithTag("budget-rate").assertDoesNotExist()
             openRate()
@@ -87,6 +89,11 @@ class BudgetValuationUiTest {
 
     private fun openRate() = click(ui.onNodeWithTag("edit-budget-rate").performScrollTo())
     private fun closeRate() = click(ui.onNodeWithTag("apply-budget-rate").assertIsEnabled())
+
+    private fun chooseUsd() {
+        click(ui.onNode(hasText("Currency") and hasClickAction()).performScrollTo())
+        click(ui.onNode(hasText("USD") and hasClickAction() and hasAnyAncestor(isDialog())))
+    }
 
     private fun replace(tag: String, value: String) =
         ui.onNodeWithTag(tag).performScrollTo().performTextReplacement(value)

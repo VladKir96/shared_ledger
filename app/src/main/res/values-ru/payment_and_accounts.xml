@@ -1,0 +1,28 @@
+<resources>
+    <string name="budget_ui_transaction_defaults">Настройки операций</string>
+    <string name="budget_ui_transaction_defaults_hint">Счета и валюты для новых операций</string>
+    <string name="budget_ui_default_expense_account">Счёт расходов по умолчанию</string>
+    <string name="budget_ui_default_expense_currency">Валюта расходов по умолчанию</string>
+    <string name="budget_ui_default_income_account">Счёт доходов по умолчанию</string>
+    <string name="budget_ui_default_income_currency">Валюта доходов по умолчанию</string>
+    <string name="budget_ui_reset_defaults">Сбросить настройки</string>
+    <string name="budget_ui_no_preference">Без предпочтения</string>
+    <string name="budget_ui_paid">Оплачено</string>
+    <string name="budget_ui_due_today">Срок сегодня</string>
+    <string name="budget_ui_closed_filter">Оплачено / Получено</string>
+    <string name="budget_ui_payment_actions">Действия с платежом</string>
+    <string name="budget_ui_view_linked_transaction">Открыть связанную операцию</string>
+    <string name="budget_ui_duplicate_payment">Дублирование платежа</string>
+    <string name="budget_ui_review_date">Я проверил(а) новую дату платежа</string>
+    <string name="budget_ui_future_date">Выберите сегодня или будущую дату.</string>
+    <string name="budget_ui_valid_end">Выберите подходящую дату окончания или очистите поле.</string>
+    <string name="budget_ui_review_members">Проверьте ответственного и получателей напоминаний. У некоторых участников больше нет доступа.</string>
+    <string name="budget_ui_time_zone">Часовой пояс</string>
+    <string name="budget_ui_total_savings">Общие сбережения</string>
+    <string name="budget_ui_display_currency">Валюта отображения</string>
+    <string name="budget_ui_savings_pending">Неполный итог · Некоторые операции ожидают конвертации.</string>
+    <string name="budget_ui_negative_balances">Отрицательные остатки</string>
+    <string name="budget_ui_positive_distribution">Положительные остатки по валютам</string>
+    <string name="payment_marker_count">%1$s (%2$d)</string>
+    <string name="savings_missing_rates">Неполный итог · Нет курсов для %1$s.</string>
+</resources>

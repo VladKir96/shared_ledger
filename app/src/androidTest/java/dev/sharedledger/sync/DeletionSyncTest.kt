@@ -247,6 +247,60 @@ class DeletionSyncTest {
         }
     }
 
+    @Test fun offlinePaymentDuplicateSyncsWithoutCopyingOccurrencesOrChangingTheOriginal() = runBlocking {
+        val server = Server()
+        Client(server, OWNER, Room.inMemoryDatabaseBuilder(context, LedgerDatabase::class.java).build()).use { owner ->
+            Client(server, EDITOR, Room.inMemoryDatabaseBuilder(context, LedgerDatabase::class.java).build()).use { editor ->
+                assertTrue(owner.sync.synchronize())
+                assertTrue(editor.sync.synchronize())
+                val originalId = id()
+                val duplicateId = id()
+                val today = DAY.plusDays(1)
+                val members = setOf(OWNER, EDITOR)
+                val reminder = PaymentReminder(true, listOf(0, 1), "15:10", "Europe/Belgrade",
+                    ReminderRecipients.SELECTED, members)
+                val payment = PlannedPayment("Insurance", EntryType.EXPENSE, CATEGORY, "USD", "22.40",
+                    DAY.toString(), ACCOUNT, frequency = Frequency.MONTHLY, assignee = EDITOR, reminder = reminder)
+                owner.planning.savePayment(BUDGET, originalId, payment, shared = true)
+                owner.planning.skip(BUDGET, originalId, DAY, PaymentStatus.SKIPPED)
+                assertTrue(owner.sync.synchronize())
+                assertTrue(editor.sync.synchronize())
+                val originalOccurrence = occurrenceId(originalId, DAY)
+                val historical = editor.dao.entries(BUDGET)
+                val copy = checkNotNull(editor.dao.plan(originalId)).read<PlannedPayment>().duplicateFrom(DAY, today, members)
+                val editorBudget = checkNotNull(editor.dao.budget(BUDGET))
+                editor.dao.put(editorBudget.copy(role = Role.VIEWER))
+                assertTrue(runCatching { editor.planning.savePayment(BUDGET, duplicateId, copy.payment, true) }.isFailure)
+                editor.dao.put(editorBudget)
+
+                server.offline.add(EDITOR)
+                editor.planning.savePayment(BUDGET, duplicateId, copy.payment, shared = true)
+                assertFalse(editor.sync.synchronize())
+                assertNotNull(editor.dao.pending("planning", duplicateId))
+                assertNull(owner.dao.plan(duplicateId))
+
+                server.offline.remove(EDITOR)
+                assertTrue(editor.sync.synchronize())
+                assertTrue(editor.sync.synchronize())
+                assertTrue(owner.sync.synchronize())
+                assertEquals(1, server.writes.getValue(duplicateId).size)
+                for (client in listOf(owner, editor)) {
+                    val saved = checkNotNull(client.dao.plan(duplicateId))
+                    val copied = saved.read<PlannedPayment>()
+                    assertEquals(EDITOR, saved.creator)
+                    assertEquals(reminder, copied.reminders())
+                    assertEquals(members, copied.reminderRecipientIds(copied.reminders(), saved.creator, members))
+                    assertEquals(EDITOR, copied.assignee)
+                    assertEquals(listOf(today, today.plusMonths(1)), copied.occurrenceDates(DAY, today.plusMonths(1)))
+                    assertNull(client.dao.plan(occurrenceId(duplicateId, today)))
+                    assertEquals(PaymentStatus.SKIPPED, client.dao.plan(originalOccurrence)?.read<PaymentOccurrence>()?.status)
+                    assertEquals(OWNER, client.dao.plan(originalId)?.creator)
+                    assertEquals(historical, client.dao.entries(BUDGET))
+                }
+            }
+        }
+    }
+
     @Test fun concurrentOfflineAllocationsRetainARejectedDraftAndHidePrivateGoalDetails() = runBlocking {
         val server = Server()
         fun client(user: String) = Client(server, user, Room.inMemoryDatabaseBuilder(context, LedgerDatabase::class.java).build())

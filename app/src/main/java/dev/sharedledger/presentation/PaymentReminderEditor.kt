@@ -92,7 +92,8 @@ internal fun ReminderEditor(
     }, Modifier.fillMaxWidth()) {
         Text("${tr("Notification time")} · $timeText")
     }
-    Text(value.zone, style = MaterialTheme.typography.labelMedium)
+    val zones = remember { ZoneId.getAvailableZoneIds().sorted() }
+    Select("Time zone", value.zone, zones, { it }, Modifier.fillMaxWidth()) { onChange(value.copy(zone = it)) }
 
     val who = if (!shared) tr("Only me") else when (value.mode) {
         ReminderRecipients.ASSIGNED -> assignee?.let { memberNames[it] ?: tr("Former member") } ?: tr("All budget members")

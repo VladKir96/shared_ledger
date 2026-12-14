@@ -52,6 +52,7 @@ fun SettingsScreen(state: LedgerState, vm: LedgerViewModel, openUpdates: Boolean
                 "Categories" -> Categories(state, vm)
                 "Appearance" -> Appearance(state, vm)
                 "Notifications" -> NotificationSettings(state, vm)
+                "Transaction defaults" -> TransactionDefaultsScreen(state, vm)
                 "Transaction templates" -> TemplatesScreen(state, vm)
                 "About" -> Column(Modifier.padding(18.dp)) {
                     Panel { SettingsLink("App Updates", "Check and install new versions", Icons.Outlined.SystemUpdate, ::toggle) }
@@ -68,6 +69,7 @@ fun SettingsScreen(state: LedgerState, vm: LedgerViewModel, openUpdates: Boolean
                 SettingsLink("Budgets", state.budget?.name ?: "Create a budget", Icons.Outlined.AccountBalanceWallet, ::toggle)
                 SettingsLink("Accounts", "Balances and wallets", Icons.Outlined.AccountBalance, ::toggle)
                 SettingsLink("Categories", "Expense and income categories", Icons.Outlined.Category, ::toggle)
+                SettingsLink("Transaction defaults", "Accounts and currencies for new transactions", Icons.Outlined.Tune, ::toggle)
                 SettingsLink("Transaction templates", "Reuse frequent transactions", Icons.Outlined.Bookmarks, ::toggle)
                 AdditionalSettingsLinks(::toggle)
             }
@@ -171,24 +173,36 @@ private fun Accounts(state: LedgerState, vm: LedgerViewModel) {
             state.ledger.accounts.associate { it.id to accountBalance(it, entries, today) }
         }
     }
-    val active = state.ledger.accounts.filterNot { it.archived }
-    val combined = active.groupBy { it.currency }.mapValues { (_, accounts) ->
-        accounts.mapNotNull { balances[it.id] }.fold(BigDecimal.ZERO) { total, balance -> total + balance.value }
+    val accounts = state.ledger.accounts.filter { it.budgetId == budget.id && it.deletedAt == null }
+    val active = accounts.filterNot { it.archived }
+    val user by vm.repository.principal.collectAsStateWithLifecycle()
+    val settings by key(user, budget.id) {
+        val store = vm.budgetPreferences
+        remember { store.observe(user, budget.id) }.collectAsStateWithLifecycle(store.get(user, budget.id))
     }
+    val displayCurrency = settings.savingsCurrency?.takeIf { it in currencyCodes } ?: budget.currency
+    val sources = active.mapTo(sortedSetOf()) { it.currency }
+    val today = LocalDate.now()
+    val online = onlineRates(vm)
+    val quotes by key(budget.id, displayCurrency, sources, today) {
+        remember { vm.rates.observeSavingsRates(displayCurrency, sources, today) }.collectAsStateWithLifecycle(emptyMap())
+    }
+    LaunchedEffect(displayCurrency, sources, today, online) {
+        if (online && sources.any { it != displayCurrency }) vm.rates.refreshForecast(displayCurrency, sources, today)
+    }
+    val savings = remember(active, balances, displayCurrency, quotes) { totalSavings(active, balances, displayCurrency, quotes) }
     LazyColumn(contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            TotalSavingsCard(savings, displayCurrency, active.any { it.id !in balances }) { currency ->
+                vm.budgetPreferences.edit(user, budget.id) { it.copy(savingsCurrency = currency) }
+            }
+        }
         if (budget.role == Role.OWNER) item {
-            Button({ editor = Account(id(), budget.id, "", budget.currency, order = state.ledger.accounts.size) }, Modifier.fillMaxWidth()) {
+            Button({ editor = Account(id(), budget.id, "", budget.currency, order = accounts.size) }, Modifier.fillMaxWidth()) {
                 Text(tr("Add account"))
             }
         }
-        if (combined.isNotEmpty()) item {
-            Panel(Modifier.fillMaxWidth()) {
-                Text(tr("Combined balances"), style = MaterialTheme.typography.titleMedium)
-                combined.forEach { (currency, amount) -> Text(money(amount, currency)) }
-                if (active.any { (balances[it.id]?.pending ?: 0) > 0 }) Text("Balances exclude unconverted amounts.", color = MaterialTheme.colorScheme.error)
-            }
-        }
-        items(state.ledger.accounts, key = { it.id }) { account ->
+        items(accounts, key = { it.id }) { account ->
             val canAdjust = budget.role != Role.VIEWER && !account.archived
             Panel(Modifier.fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth().clickable { details = account.id }, verticalAlignment = Alignment.CenterVertically,
@@ -201,6 +215,10 @@ private fun Accounts(state: LedgerState, vm: LedgerViewModel) {
                     balances[account.id]?.let {
                         Column(horizontalAlignment = Alignment.End) {
                             Text(money(it.value, account.currency), style = MaterialTheme.typography.labelLarge)
+                            savings.equivalents[account.id]?.let { equivalent ->
+                                Text(valuationMoney(equivalent, displayCurrency, true), style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                             if (it.pending > 0) Text(tr("Partial balance"), style = MaterialTheme.typography.labelSmall)
                         }
                     }

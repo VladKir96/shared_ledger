@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.sharedledger.R
 import dev.sharedledger.data.*
 import dev.sharedledger.domain.*
@@ -42,7 +43,8 @@ fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry
     val budget = state.budget ?: return
     val editing = entry != null && !duplicate
     val accounts = remember(state.ledger.accounts, entry) {
-        state.ledger.accounts.filter { !it.archived || it.id == entry?.accountId || it.id == entry?.destinationId }
+        state.ledger.accounts.filter { it.budgetId == budget.id && it.deletedAt == null &&
+            (!it.archived || it.id == entry?.accountId || it.id == entry?.destinationId) }
     }
     val categories = remember(state.ledger.categories, state.ledger.entries, type, entry) {
         val recent = state.ledger.entries.filter { it.type == type }.take(50)
@@ -50,16 +52,19 @@ fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry
         state.ledger.categories.filter { it.type == type && (!it.archived || it.id == entry?.categoryId) }
             .sortedWith(compareByDescending<Category> { recent[it.id] ?: 0 }.thenBy { it.order })
     }
-    var accountId by rememberSaveable { mutableStateOf(entry?.accountId ?: prefill?.accountId ?: feeAccount ?: defaultAccount?.takeIf { id -> accounts.any { it.id == id } } ?: state.preferences.lastAccount
-        ?.takeIf { last -> accounts.any { it.id == last } } ?: accounts.firstOrNull()?.id) }
-    if (accounts.none { it.id == accountId }) accountId = if (prefill == null) accounts.firstOrNull()?.id else null
+    val user by vm.repository.principal.collectAsStateWithLifecycle()
+    val general = remember(user, budget.id, type) { vm.budgetPreferences.get(user, budget.id).transaction(type) }
+    val initial = transactionStartingValues(accounts, budget, type, general, state.preferences.lastAccount,
+        entry = entry, template = prefill, originAccount = feeAccount ?: defaultAccount, originCurrency = defaultCurrency)
+    var accountId by rememberSaveable(budget.id, user) { mutableStateOf(initial.accountId) }
+    if (accounts.none { it.id == accountId } && initial.accountId != null) accountId = initial.accountId
     val account = accounts.find { it.id == accountId }
     var categoryId by rememberSaveable { mutableStateOf(entry?.categoryId ?: prefill?.categoryId?.takeIf { id -> categories.any { it.id == id } } ?: feeAccount?.let {
         categories.firstOrNull { category -> category.name == "Taxes & Fees" }?.id
     }) }
     var dateText by rememberSaveable { mutableStateOf(if (duplicate) LocalDate.now().toString() else entry?.date ?: LocalDate.now().toString()) }
     val date = LocalDate.parse(dateText)
-    var currencyOverride by rememberSaveable { mutableStateOf(entry?.currency ?: prefill?.currency?.takeIf { it in currencyCodes } ?: defaultCurrency) }
+    var currencyOverride by rememberSaveable(budget.id, user) { mutableStateOf(initial.currency) }
     val currency = if (type == EntryType.TRANSFER) account?.currency ?: budget.currency else currencyOverride ?: account?.currency ?: budget.currency
     var amountText by rememberSaveable { mutableStateOf((entry?.amount ?: prefill?.amount).orEmpty()) }
     var note by rememberSaveable { mutableStateOf(entry?.note ?: prefill?.note ?: if (feeAccount != null) "Bank fee" else "") }
@@ -220,9 +225,11 @@ fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry
             if (entry == null && payment == null && type.isCashFlow && !quick) {
                 RecentTemplates(state, vm, type) { id, template ->
                     selectedTemplate = id
-                    accountId = template.accountId.takeIf { id -> accounts.any { it.id == id } }
+                    val selected = transactionStartingValues(accounts, budget, type, general, state.preferences.lastAccount,
+                        template = template, originAccount = feeAccount ?: defaultAccount, originCurrency = defaultCurrency)
+                    accountId = selected.accountId
                     categoryId = template.categoryId.takeIf { id -> categories.any { it.id == id } }
-                    currencyOverride = template.currency.takeIf { it in currencyCodes }
+                    currencyOverride = selected.currency
                     amountText = template.amount.orEmpty()
                     note = template.note
                     manualAccount = ""
@@ -297,7 +304,7 @@ fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry
                 Select(if (type == EntryType.TRANSFER) "From account" else "Account", accountId, accounts.map { it.id },
                     { accountNames[it] ?: "Choose account" }, Modifier.weight(1f)) {
                     accountId = it
-                    if (!quick) currencyOverride = null
+                    if (entry != null) currencyOverride = null
                     manualAccount = ""
                     clearBudgetInput()
                     clearBankInput()

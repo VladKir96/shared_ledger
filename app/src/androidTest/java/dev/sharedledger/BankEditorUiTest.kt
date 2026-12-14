@@ -181,7 +181,7 @@ class BankEditorUiTest {
 
     private fun choose(selector: String, option: String) {
         click(ui.onNode(hasText(selector) and hasClickAction()).performScrollTo())
-        val item = hasText(option) and hasClickAction()
+        val item = hasText(option) and hasClickAction() and hasAnyAncestor(isDialog())
         await(item)
         click(ui.onNode(item))
     }

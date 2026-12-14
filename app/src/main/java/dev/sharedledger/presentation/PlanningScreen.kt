@@ -25,7 +25,7 @@ import java.time.LocalDate
 @Composable
 internal fun PlanningScreen(
     state: LedgerState, vm: LedgerViewModel,
-    onPayment: (String, EntryType, LocalDate) -> Unit, onLimit: (String, DateSpan) -> Unit
+    onPayment: (String, EntryType, LocalDate) -> Unit, onLimit: (String, DateSpan) -> Unit, onEntry: (Entry) -> Unit
 ) {
     var screen by rememberSaveable { mutableStateOf("") }
     BackHandler(screen.isNotEmpty()) { screen = "" }
@@ -38,7 +38,7 @@ internal fun PlanningScreen(
             "Spending limits" -> LimitsScreen(state, vm, onLimit)
             "Shopping lists" -> ShoppingScreen(state, vm) { screen = "" }
             "Savings goals" -> GoalsScreen(state, vm)
-            "Payment calendar" -> PaymentsScreen(state, vm, complete = onPayment)
+            "Payment calendar" -> PaymentsScreen(state, vm, openEntry = onEntry, complete = onPayment)
             else -> Column(Modifier.padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 val budget = state.budget
                 if (budget != null) Select("Budget", budget, state.budgets, { it.name }, Modifier.fillMaxWidth()) { vm.select(it.id) }
