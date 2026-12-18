@@ -75,7 +75,7 @@ internal fun GoalsScreen(state: LedgerState, vm: LedgerViewModel) {
             Panel {
                 Text(tr(if (conflict.remoteVersion != null) "Allocation needs review" else "Allocation sync needs attention"),
                     color = MaterialTheme.colorScheme.error)
-                draft?.let { Text(listOfNotNull(accounts[it.accountId]?.name, money(it.amount.decimal(), it.currency)).joinToString(" · ")) }
+                draft?.let { FinancialLine(listOfNotNull(accounts[it.accountId]?.name, money(it.amount.decimal(), it.currency)).joinToString(" · ")) }
                 if (conflict.remoteVersion != null) {
                     Text(tr("Review the current account funds before allocating again."))
                     TextButton({ vm.execute { vm.sync.resolve(conflict, false) } }) { Text(tr("Discard draft")) }
@@ -140,15 +140,15 @@ internal fun GoalsScreen(state: LedgerState, vm: LedgerViewModel) {
                             else if (allocation.shortfall.signum() > 0) {
                                 Text(tr("Some allocations are not backed by account funds."), color = MaterialTheme.colorScheme.error)
                                 val backed = allocation.allocated - allocation.shortfall
-                                Text("${tr("Backed across goals")} · ${money(backed, value.currency)} / ${money(allocation.allocated, value.currency)}")
+                                FinancialLine("${tr("Backed across goals")} · ${money(backed, value.currency)} / ${money(allocation.allocated, value.currency)}")
                             }
                         }
                     }
                     for ((allocation, item) in items) {
                         val amount = money(item.amount.decimal(), item.currency)
-                        Text(if (record.shared) "$amount · ${members[allocation.creator] ?: tr("Former member")}" else amount)
+                        FinancialLine(if (record.shared) "$amount · ${members[allocation.creator] ?: tr("Former member")}" else amount)
                         item.legacy?.let { original ->
-                            Text("${tr("Recorded")} · ${LocalDate.parse(original.date).shortDate()} · ${money(original.amount.decimal(), original.currency)}",
+                            FinancialLine("${tr("Recorded")} · ${LocalDate.parse(original.date).shortDate()} · ${money(original.amount.decimal(), original.currency)}",
                                 style = MaterialTheme.typography.bodySmall)
                             if (original.note.isNotBlank()) Text(original.note, style = MaterialTheme.typography.bodySmall)
                         }
@@ -164,7 +164,7 @@ internal fun GoalsScreen(state: LedgerState, vm: LedgerViewModel) {
                     HorizontalDivider()
                     Text(tr("Unassigned historical contributions"), style = MaterialTheme.typography.titleSmall)
                     for ((old, item) in history) {
-                        Text("${LocalDate.parse(item.date).shortDate()} · ${money(item.amount.decimal(), item.currency)}")
+                        FinancialLine("${LocalDate.parse(item.date).shortDate()} · ${money(item.amount.decimal(), item.currency)}")
                         if (item.note.isNotBlank()) Text(item.note)
                         if (canEdit && goal.status == GoalStatus.ACTIVE && item.amount.decimal().signum() > 0)
                             TextButton({ editingAllocation = AllocationEdit(record.id, old.id, legacy = item) }) { Text(tr("Assign account")) }
@@ -197,14 +197,14 @@ private data class AllocationEdit(
 private fun GoalFunding(goal: SavingsGoal, allocations: List<GoalAllocation>, quotes: Map<String, RateQuote>) {
     val total = allocationProgress(allocations, goal.currency, quotes)
     val target = goal.amount.decimal()
-    Text("${tr("Target amount")} · ${money(target, goal.currency)}")
+    FinancialLine("${tr("Target amount")} · ${money(target, goal.currency)}")
     if (total.pending > 0) Text(tr("Some allocations need an exchange rate."), color = MaterialTheme.colorScheme.onSurfaceVariant)
     if (total.count == 0 || total.hasAmount) {
         val qualifier = if (total.pending > 0) " · ${tr("Partial total")}" else ""
-        Text("${tr("Allocated")}$qualifier · ${valuationMoney(total.amount, goal.currency, total.approximate)}")
+        FinancialLine("${tr("Allocated")}$qualifier · ${valuationMoney(total.amount, goal.currency, total.approximate)}")
         PlanProgress(total.amount, target)
         if (total.pending == 0)
-            Text("${tr("Remaining")} · ${valuationMoney((target - total.amount).max(BigDecimal.ZERO), goal.currency, total.approximate)}")
+            FinancialLine("${tr("Remaining")} · ${valuationMoney((target - total.amount).max(BigDecimal.ZERO), goal.currency, total.approximate)}")
     }
     goal.targetDate?.let { Text("${tr("Target date")} · ${LocalDate.parse(it).shortDate()}") }
 }
@@ -240,17 +240,17 @@ private fun AllocationEditor(
         }
         if (account != null && available != null) {
             val code = account.currency
-            Text("${tr("Account balance")} · ${money(available.balance.value, code)}")
+            FinancialLine("${tr("Account balance")} · ${money(available.balance.value, code)}")
             if (available.allocatedElsewhere.signum() > 0)
-                Text("${tr("Other allocations")} · ${money(available.allocatedElsewhere, code)}")
+                FinancialLine("${tr("Other allocations")} · ${money(available.allocatedElsewhere, code)}")
             if (available.balance.pending == 0)
-                Text("${tr("Available to allocate")} · ${money(available.available, code)}")
+                FinancialLine("${tr("Available to allocate")} · ${money(available.available, code)}")
             else Text(tr("Account balance is incomplete."), color = MaterialTheme.colorScheme.error)
             AmountField("${tr("Allocation amount")} · $code", amount, { amount = it }, Modifier.fillMaxWidth(), tag = "goal-allocation-amount")
             if (value != null && value.signum() > 0 && !available.allows(value))
                 Text(tr("This allocation exceeds the available account funds."), color = MaterialTheme.colorScheme.error)
             if (code != goal.currency && value != null && value.signum() > 0) {
-                Text(if (rate == null) tr("Rate pending") else
+                FinancialLine(if (rate == null) tr("Rate pending") else
                     "${tr("Estimated equivalent")} · ${valuationMoney(value * rate.value.decimal(), goal.currency, true)}")
             }
         }

@@ -5,16 +5,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.ui.Alignment
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -27,15 +24,6 @@ import dev.sharedledger.data.*
 import dev.sharedledger.R
 import kotlinx.coroutines.CancellationException
 import java.time.LocalDate
-
-private data class Tab(val route: String, val title: String, val icon: ImageVector)
-private val tabs = listOf(
-    Tab("home", "Home", Icons.Outlined.Home),
-    Tab("history", "Transactions", Icons.Outlined.ReceiptLong),
-    Tab("analytics", "Analytics", Icons.Outlined.BarChart),
-    Tab("planning", "Planning", Icons.Outlined.EventNote),
-    Tab("settings", "Settings", Icons.Outlined.Settings)
-)
 
 @Composable
 fun LedgerApp(vm: LedgerViewModel, link: android.net.Uri? = null, clearLink: () -> Unit = {}) {
@@ -106,33 +94,12 @@ fun LedgerApp(vm: LedgerViewModel, link: android.net.Uri? = null, clearLink: () 
             containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
-                if (tabs.any { it.route == route }) {
+                if (isLedgerTab(route)) {
                     Column {
                         if (route in listOf("home", "history", "analytics") && state.budget?.role in listOf(Role.OWNER, Role.EDITOR)) {
-                            Surface(color = MaterialTheme.colorScheme.background) {
-                                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button({ edit(EntryType.EXPENSE) }, Modifier.weight(1f).heightIn(min = 48.dp).testTag("add-expense"),
-                                        shape = RoundedCornerShape(15.dp), colors = ButtonDefaults.buttonColors(
-                                            containerColor = MaterialTheme.colorScheme.errorContainer, contentColor = MaterialTheme.colorScheme.error)) {
-                                        Icon(Icons.Outlined.Remove, null); Spacer(Modifier.width(5.dp)); Text(tr("Expense"))
-                                    }
-                                    Button({ edit(EntryType.INCOME) }, Modifier.weight(1f).heightIn(min = 48.dp).testTag("add-income"),
-                                        shape = RoundedCornerShape(15.dp)) {
-                                        Icon(Icons.Outlined.Add, null); Spacer(Modifier.width(5.dp)); Text(tr("Income"))
-                                    }
-                                    FilledTonalIconButton({ edit(EntryType.TRANSFER) }, Modifier.size(48.dp), shape = RoundedCornerShape(15.dp)) {
-                                        Icon(Icons.Outlined.SwapHoriz, "Transfer")
-                                    }
-                                }
-                            }
+                            TransactionActions { edit(it) }
                         }
-                        NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                            tabs.forEach { tab ->
-                                NavigationBarItem(modifier = Modifier.testTag("tab-${tab.route}"), selected = tab.route == route, onClick = { go(tab.route) },
-                                    icon = { Icon(tab.icon, null) }, label = { Text(tr(tab.title), maxLines = 1) })
-                            }
-                        }
+                        LedgerNavigation(route, ::go)
                     }
                 }
             }
@@ -163,7 +130,7 @@ fun LedgerApp(vm: LedgerViewModel, link: android.net.Uri? = null, clearLink: () 
                             IconButton({ nav.popBackStack() }) {
                                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("Back"))
                             }
-                            Text(tr("Payment calendar"), style = MaterialTheme.typography.headlineSmall)
+                            ResponsiveTitle(tr("Payment calendar"))
                         }
                         if (state.budget?.id == budget && payment != null && due != null) {
                             PaymentsScreen(state, vm,
@@ -188,7 +155,7 @@ fun LedgerApp(vm: LedgerViewModel, link: android.net.Uri? = null, clearLink: () 
                     Column(Modifier.fillMaxSize()) {
                         Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             IconButton({ nav.popBackStack() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("Back")) }
-                            Text(tr("Cloud sync"), style = MaterialTheme.typography.headlineSmall)
+                            ResponsiveTitle(tr("Cloud sync"))
                         }
                         CloudSettings(state, vm) { go("home") }
                     }

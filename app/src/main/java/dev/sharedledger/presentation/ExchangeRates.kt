@@ -124,11 +124,11 @@ fun RecordedExchangeRates(entry: Entry, currency: String) {
     val pending = tr("Conversion pending")
     val leg = tr(if (entry.type == EntryType.INCOME) "Account credit" else "Account debit")
     if (entry.currency != currency || entry.currency != entry.accountCurrency) {
-        Text(tr("Budget amount") + " · " +
+        FinancialLine(tr("Budget amount") + " · " +
             (primary?.let { (if (it.approximate) "≈ " else "") + money(it.value, it.currency) } ?: "$pending ($currency)"))
-        if (entry.currency != currency) Text("${tr("Original amount")} · ${money(entry.amount.decimal(), entry.currency)}")
+        if (entry.currency != currency) FinancialLine("${tr("Original amount")} · ${money(entry.amount.decimal(), entry.currency)}")
         if (entry.currency != entry.accountCurrency)
-            Text("$leg · " + (entry.accountAmount?.let { money(it.decimal(), entry.accountCurrency) } ?: "$pending (${entry.accountCurrency})"))
+            FinancialLine("$leg · " + (entry.accountAmount?.let { money(it.decimal(), entry.accountCurrency) } ?: "$pending (${entry.accountCurrency})"))
     }
     val bank = entry.bankConversion
     if (entry.currency != entry.accountCurrency) {
@@ -232,9 +232,10 @@ fun CurrencySettings(state: LedgerState, vm: LedgerViewModel) {
         } }
         item { Panel(Modifier.fillMaxWidth()) {
             Text(tr("Manual historical rate"), style = MaterialTheme.typography.titleLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Select("From", base, currencyCodes, { it }, Modifier.weight(1f)) { base = it }
-                Select("To", quote, currencyCodes, { it }, Modifier.weight(1f)) { quote = it }
+            ResponsivePair(selectorWidth("From", base), selectorWidth("To", quote), first = { modifier ->
+                Select("From", base, currencyCodes, { it }, modifier) { base = it }
+            }) { modifier ->
+                Select("To", quote, currencyCodes, { it }, modifier) { quote = it }
             }
             DateButton("", LocalDate.parse(dayText), Modifier.fillMaxWidth()) { dayText = it.toString() }
             Field("Units of $quote per 1 $base", rate, { rate = it })

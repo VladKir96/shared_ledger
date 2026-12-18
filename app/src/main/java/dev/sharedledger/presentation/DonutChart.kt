@@ -297,7 +297,7 @@ private fun DonutPlot(
                 val constraints = Constraints(maxWidth = detailsWidth.roundToPx())
                 val layouts = listOfNotNull(
                     textMeasurer.measure(centerTitle, titleStyle, maxLines = 2, constraints = constraints),
-                    textMeasurer.measure(centerAmount, amountStyle, maxLines = 2, constraints = constraints),
+                    textMeasurer.measure(centerAmount, amountStyle, maxLines = 1, softWrap = false, constraints = constraints),
                     centerShare?.let { textMeasurer.measure(it, titleStyle, maxLines = 1, constraints = constraints) }
                 )
                 val textWidth = layouts.maxOf { it.size.width }
@@ -371,7 +371,7 @@ private fun DonutDetails(title: String, amount: String, share: String?, amountSt
         verticalArrangement = Arrangement.spacedBy(3.dp)) {
         val labelStyle = MaterialTheme.typography.labelLarge
         Text(title, color = MaterialTheme.colorScheme.onSurfaceVariant, style = labelStyle, textAlign = TextAlign.Center)
-        Text(amount, style = amountStyle, textAlign = TextAlign.Center)
+        AmountText(amount, style = amountStyle, textAlign = TextAlign.Center)
         if (share != null) {
             Text(share, style = labelStyle, color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.Center)
         }
@@ -415,11 +415,13 @@ private fun DonutLegend(sectors: List<DonutSector>, selected: DonutSector?, curr
                         Row(Modifier.heightIn(min = 52.dp).padding(6.dp), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             CategoryMark(slice.icon, slice.color)
-                            Text(categoryName(slice), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(shareLabel(sector.share), style = MaterialTheme.typography.labelLarge)
-                                Text(valuationMoney(slice.amount, currency, slice.approximate), style = MaterialTheme.typography.labelSmall,
-                                    textAlign = TextAlign.End)
+                            val amount = valuationMoney(slice.amount, currency, slice.approximate)
+                            ResponsivePair(96.dp, textWidth(amount, MaterialTheme.typography.labelSmall), Modifier.weight(1f),
+                                first = { Text(categoryName(slice), it, style = MaterialTheme.typography.bodyMedium) }) { modifier ->
+                                Column(modifier, horizontalAlignment = Alignment.End) {
+                                    Text(shareLabel(sector.share), style = MaterialTheme.typography.labelLarge)
+                                    AmountText(amount, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.End)
+                                }
                             }
                         }
                     }

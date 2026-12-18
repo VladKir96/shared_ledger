@@ -33,13 +33,46 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.sharedledger.R
 import dev.sharedledger.data.*
 import dev.sharedledger.domain.*
 import java.text.NumberFormat
 import java.time.LocalDate
+
+@Composable
+internal fun OverviewHeader(budget: Budget?, budgets: List<Budget>, select: (Budget) -> Unit) {
+    val heading = tr("Overview")
+    val type = MaterialTheme.typography
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val available = maxWidth
+        val big = textWidth(heading, type.headlineLarge)
+        val small = textWidth(heading, type.headlineSmall)
+        val brand = textWidth("SharedLedger", type.labelLarge)
+        val full = maxOf(big, brand) + 180.dp <= maxWidth
+        val required = maxOf(if (full) big else small, brand) + 2.dp
+        val gap = if (full) 10.dp else 6.dp
+        val stacked = budget == null || required + selectorWidth("Budget") + gap > maxWidth
+        @Composable
+        fun title(modifier: Modifier) {
+            Column(modifier) {
+                Text("SharedLedger", color = MaterialTheme.colorScheme.primary, style = type.labelLarge)
+                ResponsiveTitle(heading, style = if (full || stacked && big <= available) type.headlineLarge else type.headlineSmall)
+            }
+        }
+        if (stacked) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                title(Modifier.fillMaxWidth())
+                if (budget != null) Select("Budget", budget, budgets, { it.name }, Modifier.fillMaxWidth(), select)
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
+                title(Modifier.weight(1f))
+                Select("Budget", budget, budgets, { it.name }, Modifier.width((available - required - gap).coerceAtMost(168.dp)), select)
+            }
+        }
+    }
+}
 
 @Composable
 fun HomeScreen(state: LedgerState, vm: LedgerViewModel, openEntry: (Entry) -> Unit,
@@ -56,13 +89,7 @@ fun HomeScreen(state: LedgerState, vm: LedgerViewModel, openEntry: (Entry) -> Un
         LazyColumn(Modifier.fillMaxSize().testTag("home-list"), state = list, contentPadding = PaddingValues(20.dp, 14.dp, 20.dp, 22.dp),
             verticalArrangement = Arrangement.spacedBy(11.dp)) {
             item {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        Text("SharedLedger", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
-                        Text(tr("Overview"), style = MaterialTheme.typography.headlineLarge)
-                    }
-                    if (budget != null) Select("Budget", budget, state.budgets, { it.name }, Modifier.widthIn(max = 168.dp)) { vm.select(it.id) }
-                }
+                OverviewHeader(budget, state.budgets) { vm.select(it.id) }
             }
             if (budget == null) {
                 item { Panel { EmptyMessage(tr("No active budget"), tr("Create a budget in Settings to start tracking.")) } }
@@ -72,15 +99,17 @@ fun HomeScreen(state: LedgerState, vm: LedgerViewModel, openEntry: (Entry) -> Un
             item {
                 val current = state.filters.account
                 val names = state.ledger.accounts.associate { it.id to it.name }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Select("Account", current, listOf(null) + names.keys, { names[it] ?: "All accounts" }, Modifier.weight(1f)) {
+                val members = state.ledger.members.associate { it.userId to it.name }
+                val accountSelector: @Composable (Modifier) -> Unit = { modifier ->
+                    Select("Account", current, listOf(null) + names.keys, { names[it] ?: "All accounts" }, modifier) {
                         vm.filters.value = state.filters.copy(account = it)
                     }
-                    if (state.ledger.members.isNotEmpty()) {
-                        val members = state.ledger.members.associate { it.userId to it.name }
-                        Select("Member", state.filters.payer, listOf(null) + members.keys, { members[it] ?: "All members" }, Modifier.weight(1f)) {
-                            vm.filters.value = state.filters.copy(payer = it)
-                        }
+                }
+                if (members.isEmpty()) accountSelector(Modifier.fillMaxWidth())
+                else ResponsivePair(selectorWidth("Account", names[current] ?: tr("All accounts")),
+                    selectorWidth("Member", members[state.filters.payer] ?: tr("All members")), first = accountSelector) { modifier ->
+                    Select("Member", state.filters.payer, listOf(null) + members.keys, { members[it] ?: "All members" }, modifier) {
+                        vm.filters.value = state.filters.copy(payer = it)
                     }
                 }
             }
@@ -106,13 +135,15 @@ fun HomeScreen(state: LedgerState, vm: LedgerViewModel, openEntry: (Entry) -> Un
                         Text(tr("Net cash flow"), color = Mint, style = MaterialTheme.typography.labelLarge)
                         Icon(Icons.Outlined.AccountBalanceWallet, null, tint = Mint)
                     }
-                    Text(valuationMoney(state.totals.net, budget.currency, state.totals.approximate), color = Color.White, style = MaterialTheme.typography.displaySmall,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    AmountText(valuationMoney(state.totals.net, budget.currency, state.totals.approximate),
+                        color = Color.White, style = MaterialTheme.typography.displaySmall)
                     HorizontalDivider(color = Color.White.copy(alpha = .18f))
-                    Row {
-                        SummaryFigure("Income", valuationMoney(state.totals.income, budget.currency, state.totals.approximateIncome), Mint, Modifier.weight(1f))
-                        SummaryFigure("Expenses", valuationMoney(state.totals.expenses, budget.currency, state.totals.approximateExpenses), Color(0xFFFFC9B6), Modifier.weight(1f))
-                    }
+                    val income = valuationMoney(state.totals.income, budget.currency, state.totals.approximateIncome)
+                    val expense = valuationMoney(state.totals.expenses, budget.currency, state.totals.approximateExpenses)
+                    val style = MaterialTheme.typography.titleMedium
+                    ResponsivePair(textWidth(income, style), textWidth(expense, style),
+                        first = { SummaryFigure("Income", income, Mint, it) },
+                        second = { SummaryFigure("Expenses", expense, Color(0xFFFFC9B6), it) })
                 }
             }
             if (state.totals.pending > 0) item {
@@ -121,9 +152,8 @@ fun HomeScreen(state: LedgerState, vm: LedgerViewModel, openEntry: (Entry) -> Un
             }
             item {
                 Panel {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(tr("Recent activity"), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                        TextButton({ openHistory(null, null) }) { Text(tr("View all")) }
+                    SectionWithAction(tr("Recent activity"), tr("View all"), MaterialTheme.typography.titleLarge) {
+                        openHistory(null, null)
                     }
                     if (state.entries.isEmpty()) {
                         EmptyMessage(tr("No transactions in this period"), tr("Add an expense or income to get started."))
@@ -144,7 +174,7 @@ fun HomeScreen(state: LedgerState, vm: LedgerViewModel, openEntry: (Entry) -> Un
 private fun SummaryFigure(label: String, value: String, tint: Color, modifier: Modifier) {
     Column(modifier) {
         Text(tr(label), color = tint, style = MaterialTheme.typography.labelMedium)
-        Text(value, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        AmountText(value, color = Color.White, style = MaterialTheme.typography.titleMedium)
     }
 }
 
@@ -215,7 +245,7 @@ fun HistoryScreen(state: LedgerState, vm: LedgerViewModel, visit: Int, openEntry
     OverviewReset(list, filtered && !searchFocused && !minimumFocused && !maximumFocused, ::resetOverview) {
         LazyColumn(Modifier.fillMaxSize().testTag("history-list"), state = list, contentPadding = PaddingValues(20.dp, 14.dp, 20.dp, 22.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item { Text(tr("Transactions"), style = MaterialTheme.typography.headlineLarge) }
+            item { ResponsiveTitle(tr("Transactions"), style = MaterialTheme.typography.headlineLarge) }
             if (budget != null) {
                 item { Select("Budget", budget, state.budgets, { it.name }, Modifier.fillMaxWidth()) { vm.select(it.id) } }
             }
@@ -233,12 +263,14 @@ fun HistoryScreen(state: LedgerState, vm: LedgerViewModel, visit: Int, openEntry
                 )
             }
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Select("Group by", group, GroupBy.entries, { it.label() }, Modifier.weight(1f).testTag("history-group-by")) {
+                ResponsivePair(selectorWidth("Group by", tr(group.label())),
+                    textWidth(tr("Filters"), MaterialTheme.typography.labelLarge) + 80.dp, first = { modifier ->
+                    Select("Group by", group, GroupBy.entries, { it.label() }, modifier.testTag("history-group-by")) {
                         sortSelection.value = it.compatibleSort(sort)
                         groupSelection.value = it
                     }
-                    OutlinedButton({ expandedFilters = !expandedFilters }, Modifier.heightIn(min = 49.dp)) {
+                }) { modifier ->
+                    OutlinedButton({ expandedFilters = !expandedFilters }, modifier.heightIn(min = 49.dp)) {
                         Icon(Icons.Outlined.Tune, null); Spacer(Modifier.width(6.dp)); Text(tr("Filters"))
                     }
                 }
@@ -343,14 +375,19 @@ private fun TransactionGroupHeader(title: String, group: TransactionGroup, curre
     Surface(shape = RoundedCornerShape(13.dp), color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = modifier.fillMaxWidth().testTag("history-group-${group.key}")
             .clickable(onClickLabel = action, onClick = toggle).semantics { stateDescription = status }) {
-        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(9.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp),
+        val amountStyle = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+        val amounts = listOfNotNull(
+            if (totals.incoming.count > 0) groupAmountLabel(totals.incoming, EntryType.INCOME, currency, mixed) else null,
+            if (totals.outgoing.count > 0) groupAmountLabel(totals.outgoing, EntryType.EXPENSE, currency, mixed) else null
+        ) + group.transfersByCurrency.map { (source, amount) -> money(amount, source) }
+        val right = amounts.maxOfOrNull { textWidth(it, amountStyle) } ?: 0.dp
+        val left = textWidth(title, MaterialTheme.typography.titleMedium).coerceAtMost(150.dp) + 58.dp
+        ResponsivePair(left, right, Modifier.padding(12.dp), first = { modifier ->
+            Row(modifier, horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, contentDescription = null,
                     modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(title, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(title, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium)
                 Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant,
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.clearAndSetSemantics { contentDescription = countDescription }) {
@@ -358,20 +395,24 @@ private fun TransactionGroupHeader(title: String, group: TransactionGroup, curre
                         Modifier.padding(horizontal = 6.dp, vertical = 2.dp), style = MaterialTheme.typography.labelSmall)
                 }
             }
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                if (totals.incoming.count > 0) GroupAmount(totals.incoming, EntryType.INCOME, currency, mixed)
-                if (totals.outgoing.count > 0) GroupAmount(totals.outgoing, EntryType.EXPENSE, currency, mixed)
-                if (totals.pending > 0 && (totals.incoming.hasAmount || totals.outgoing.hasAmount)) {
-                    Text(pluralStringResource(R.plurals.history_group_partial, totals.pending, totals.pending),
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.End)
-                }
-                if (group.transfersByCurrency.isNotEmpty()) {
-                    Text(stringResource(R.string.history_group_transfers_sent), style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End)
-                    group.transfersByCurrency.forEach { (source, amount) ->
-                        Text(money(amount, source), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+        }) { modifier ->
+            BoxWithConstraints(modifier, contentAlignment = Alignment.CenterEnd) {
+                val splitLabels = mixed && right > maxWidth
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (totals.incoming.count > 0) GroupAmount(totals.incoming, EntryType.INCOME, currency, mixed, splitLabels)
+                    if (totals.outgoing.count > 0) GroupAmount(totals.outgoing, EntryType.EXPENSE, currency, mixed, splitLabels)
+                    if (totals.pending > 0 && (totals.incoming.hasAmount || totals.outgoing.hasAmount)) {
+                        Text(pluralStringResource(R.plurals.history_group_partial, totals.pending, totals.pending),
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.End)
+                    }
+                    if (group.transfersByCurrency.isNotEmpty()) {
+                        Text(stringResource(R.string.history_group_transfers_sent), style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End)
+                        group.transfersByCurrency.forEach { (source, amount) ->
+                            AmountText(money(amount, source), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.End)
+                        }
                     }
                 }
             }
@@ -380,12 +421,22 @@ private fun TransactionGroupHeader(title: String, group: TransactionGroup, curre
 }
 
 @Composable
-private fun GroupAmount(total: DirectionTotal, type: EntryType, currency: String, mixed: Boolean) {
+private fun groupAmountLabel(total: DirectionTotal, type: EntryType, currency: String, mixed: Boolean): String {
     val income = type == EntryType.INCOME
     val label = if (mixed) tr(if (income) "Income" else "Expenses") + " · " else ""
     val amount = if (total.hasAmount) {
         (if (total.approximate) "≈ " else "") + (if (income) "+" else "−") + money(total.amount, currency)
     } else tr("Rate pending")
-    Text(label + amount, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End,
-        color = if (income) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+    return label + amount
+}
+
+@Composable
+private fun GroupAmount(total: DirectionTotal, type: EntryType, currency: String, mixed: Boolean, splitLabels: Boolean) {
+    val income = type == EntryType.INCOME
+    val color = if (income) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+    if (splitLabels) {
+        Text(tr(if (income) "Income" else "Expenses"), style = MaterialTheme.typography.labelSmall, color = color)
+    }
+    AmountText(groupAmountLabel(total, type, currency, mixed && !splitLabels), style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End, color = color)
 }

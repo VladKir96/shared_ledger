@@ -1,6 +1,8 @@
 package dev.sharedledger.presentation
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
@@ -29,7 +31,7 @@ fun AuthCallbackDialog(state: AuthCallback, vm: LedgerViewModel, openCloud: () -
     when (state) {
         is AuthCallback.Checking -> AlertDialog(
             onDismissRequest = {},
-            title = { Text(tr(state.purpose.title())) },
+            title = { ResponsiveTitle(tr(state.purpose.title())) },
             text = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
@@ -43,9 +45,9 @@ fun AuthCallbackDialog(state: AuthCallback, vm: LedgerViewModel, openCloud: () -
             var password by remember(state.link) { mutableStateOf("") }
             AlertDialog(
                 onDismissRequest = { if (!state.saving) vm.dismissAuthCallback() },
-                title = { Text(tr("Reset password")) },
+                title = { ResponsiveTitle(tr("Reset password")) },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(password, { password = it }, label = { Text(tr("New password")) },
                             enabled = !state.saving, singleLine = true, visualTransformation = PasswordVisualTransformation())
                         state.error?.let { Text(tr(it), color = MaterialTheme.colorScheme.error) }
@@ -61,13 +63,13 @@ fun AuthCallbackDialog(state: AuthCallback, vm: LedgerViewModel, openCloud: () -
         }
         is AuthCallback.Complete -> AlertDialog(
             onDismissRequest = vm::dismissAuthCallback,
-            title = { Text(tr(if (state.purpose == EmailPurpose.CONFIRMATION) "Email verified" else "Password updated")) },
-            text = { Text(tr(state.message)) },
+            title = { ResponsiveTitle(tr(if (state.purpose == EmailPurpose.CONFIRMATION) "Email verified" else "Password updated")) },
+            text = { Text(tr(state.message), Modifier.verticalScroll(rememberScrollState())) },
             confirmButton = { TextButton(::continueToCloud) { Text(tr("Continue")) } }
         )
         is AuthCallback.Failed -> AlertDialog(
-            onDismissRequest = vm::dismissAuthCallback, title = { Text(tr(state.purpose.title())) },
-            text = { Text(tr(state.message)) },
+            onDismissRequest = vm::dismissAuthCallback, title = { ResponsiveTitle(tr(state.purpose.title())) },
+            text = { Text(tr(state.message), Modifier.verticalScroll(rememberScrollState())) },
             confirmButton = {
                 val retry = state.retry
                 if (retry != null) TextButton({ vm.retryAuthCallback(retry) }) { Text(tr("Try again")) }

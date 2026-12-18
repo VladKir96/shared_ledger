@@ -1,0 +1,7 @@
+<resources>
+    <string name="nav_short_home">Početna</string>
+    <string name="nav_short_history">Promet</string>
+    <string name="nav_short_analytics">Grafici</string>
+    <string name="nav_short_planning">Plan</string>
+    <string name="nav_short_settings">Opcije</string>
+</resources>

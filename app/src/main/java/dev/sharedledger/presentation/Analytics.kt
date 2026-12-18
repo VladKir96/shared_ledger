@@ -114,14 +114,16 @@ fun AnalyticsScreen(state: LedgerState, vm: LedgerViewModel, drill: (EntryType, 
     }
     LazyColumn(Modifier.testTag("analytics-list"), contentPadding = PaddingValues(20.dp, 14.dp, 20.dp, 22.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { Text(tr("Analytics"), style = MaterialTheme.typography.headlineLarge) }
+        item { ResponsiveTitle(tr("Analytics"), style = MaterialTheme.typography.headlineLarge) }
         item { PeriodControl(state.period, { vm.period.value = it }, true) }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ResponsivePair(selectorWidth("Account filter", accountNames[state.filters.account] ?: tr("All accounts")),
+                selectorWidth("Member filter", members[state.filters.payer] ?: tr("All members")), first = { modifier ->
                 Select("Account filter", state.filters.account, listOf(null) + accountNames.keys, { accountNames[it] ?: "All accounts" },
-                    Modifier.weight(1f)) { vm.filters.value = state.filters.copy(account = it) }
+                    modifier) { vm.filters.value = state.filters.copy(account = it) }
+            }) { modifier ->
                 Select("Member filter", state.filters.payer, listOf(null) + members.keys, { members[it] ?: "All members" },
-                    Modifier.weight(1f)) { vm.filters.value = state.filters.copy(payer = it) }
+                    modifier) { vm.filters.value = state.filters.copy(payer = it) }
             }
             Select("Category filter", state.filters.category, listOf(null) + names.keys, { names[it] ?: "All categories" },
                 Modifier.fillMaxWidth()) { vm.filters.value = state.filters.copy(category = it) }
@@ -270,10 +272,7 @@ private fun CategoryHistoryPanel(state: LedgerState, currency: String) {
 
 @Composable
 private fun Measure(label: String, value: String) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Text(value, style = MaterialTheme.typography.labelLarge)
-    }
+    LabelAndAmount(label, value)
 }
 
 @Composable
@@ -338,7 +337,7 @@ private fun Chart(points: List<Point>, currency: String, comparisons: Boolean) {
         }
     }
     Measure(selected.label, selectedAmount)
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    ActionRow {
         TextButton({ index-- }, enabled = index > 0) { Text(tr("Previous point")) }
         TextButton({ index++ }, enabled = index < points.lastIndex) { Text(tr("Next point")) }
     }

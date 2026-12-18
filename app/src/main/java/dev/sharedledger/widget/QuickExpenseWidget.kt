@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.LocaleList
 import android.util.SizeF
+import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import androidx.appcompat.app.AppCompatDelegate
@@ -197,8 +198,24 @@ class QuickExpenseWidgets @Inject constructor(
         views.setTextViewText(R.id.widget_budget, budgetName ?: local.getString(placeholder))
         views.removeAllViews(R.id.widget_templates)
         if (active) {
-            views.setTextViewText(R.id.widget_new, local.getString(R.string.quick_widget_new))
-            views.setTextViewText(R.id.widget_all, local.getString(R.string.quick_widget_all))
+            val metrics = local.resources.displayMetrics
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            fun widthDp(text: String, sp: Float, bold: Boolean = false): Float {
+                paint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, metrics)
+                paint.typeface = if (bold) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+                return paint.measureText(text) / metrics.density
+            }
+            val create = local.getString(R.string.quick_widget_new)
+            val all = local.getString(R.string.quick_widget_all)
+            val cell = (width - 20) / 2
+            val compact = maxOf(widthDp(create, 12f, true), widthDp(all, 12f)) + 2 > cell
+            fun actionLabel(view: Int, label: String, symbol: String) {
+                views.setContentDescription(view, label)
+                views.setTextViewText(view, if (compact) symbol else label)
+                views.setTextViewTextSize(view, TypedValue.COMPLEX_UNIT_SP, if (compact) 18f else 12f)
+            }
+            actionLabel(R.id.widget_new, create, "+")
+            actionLabel(R.id.widget_all, all, "☷")
             views.setOnClickPendingIntent(R.id.widget_new, action(id, NEW))
             views.setOnClickPendingIntent(R.id.widget_all, action(id, ALL))
             val scale = local.resources.configuration.fontScale.coerceAtLeast(1f)
@@ -209,7 +226,7 @@ class QuickExpenseWidgets @Inject constructor(
                 val row = RemoteViews(context.packageName, R.layout.quick_expense_widget_template)
                 row.setTextViewText(R.id.widget_template_name, template.name)
                 row.setImageViewBitmap(R.id.widget_template_icon, template.icon)
-                val amount = template.amount?.takeIf { width >= 220 * scale }
+                val amount = template.amount?.takeIf { width >= 220 * scale && widthDp(it, 11f) + 46 + 64 * scale <= width }
                 row.setViewVisibility(R.id.widget_template_amount, if (amount == null) View.GONE else View.VISIBLE)
                 row.setTextViewText(R.id.widget_template_amount, amount.orEmpty())
                 row.setOnClickPendingIntent(R.id.widget_template, action(id, TEMPLATE, template.id))

@@ -64,7 +64,7 @@ internal fun ShoppingScreen(state: LedgerState, vm: LedgerViewModel, leave: () -
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(leave) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("Back")) }
-                    Text(tr("Shopping lists"), style = MaterialTheme.typography.headlineSmall)
+                    ResponsiveTitle(tr("Shopping lists"))
                 }
                 if (writable) Button({ editingList = id() to null }) { Text(tr("New shopping list")) }
                 PlanToggle("Archived shopping lists", archived) { archived = it }
@@ -187,7 +187,7 @@ private fun ShoppingChecklist(state: LedgerState, vm: LedgerViewModel, record: P
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("Back")) }
-                    Text(list.name, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+                    ResponsiveTitle(list.name, Modifier.weight(1f))
                     if (writable) Box {
                         IconButton({ menu = true }) { Icon(Icons.Outlined.MoreVert, tr("Shopping list actions")) }
                         DropdownMenu(menu, { menu = false }) {

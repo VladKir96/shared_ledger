@@ -50,7 +50,7 @@ internal fun TransactionDetails(entry: Entry, state: LedgerState, vm: LedgerView
             if (more && hasDetails) {
                 RecordedExchangeRates(entry, currency)
                 entry.destinationCurrency?.let { target ->
-                    entry.destinationAmount?.let { Text("${tr("Received")} · ${money(it.decimal(), target)}") }
+                    entry.destinationAmount?.let { FinancialLine("${tr("Received")} · ${money(it.decimal(), target)}") }
                 }
                 entry.transferRate?.let { rate ->
                     entry.destinationCurrency?.let { target ->

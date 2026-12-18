@@ -89,7 +89,7 @@ private fun RecurringSettings(state: LedgerState, vm: LedgerViewModel) {
                     else -> "Next · ${due.shortDate()}"
                 })
                 if (allowed) {
-                    Row {
+                    ActionRow {
                         TextButton({ editor = rule }) { Text(tr("Edit")) }
                         TextButton({ vm.execute { vm.recurring.pause(rule); enqueueRecurring(context) } }) { Text(if (rule.active) "Pause" else "Resume") }
                         TextButton({ remove = rule }) { Text(tr("Delete")) }
@@ -411,9 +411,9 @@ private fun ImportSummary(review: ImportReview, completed: Boolean) {
 
 @Composable
 private fun ImportAmountPreview(entry: Entry, currency: String) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("Sample transaction", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-        Column(horizontalAlignment = Alignment.End) {
+    Column(Modifier.fillMaxWidth()) {
+        Text("Sample transaction", style = MaterialTheme.typography.bodySmall)
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
             TransactionAmountBlock(transactionAmounts(entry, currency), entry.type, currency)
         }
     }

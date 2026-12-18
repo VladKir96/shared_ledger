@@ -215,7 +215,7 @@ fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry
         Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(navigateBack) { Icon(Icons.Outlined.ArrowBack, "Back") }
             Column(Modifier.weight(1f)) {
-                Text(tr((if (editing) "Edit " else "New ") + type.label().lowercase()), style = MaterialTheme.typography.headlineSmall)
+                ResponsiveTitle(tr((if (editing) "Edit " else "New ") + type.label().lowercase()), style = MaterialTheme.typography.headlineSmall)
                 heading?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
             if (editing && allowed) IconButton({ delete = true }, enabled = !busy) { Icon(Icons.Outlined.DeleteOutline, "Delete transaction") }
@@ -300,9 +300,12 @@ fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry
                 }
             }
             val accountNames = accounts.associate { it.id to "${it.name} · ${it.currency}" }
-            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                Select(if (type == EntryType.TRANSFER) "From account" else "Account", accountId, accounts.map { it.id },
-                    { accountNames[it] ?: "Choose account" }, Modifier.weight(1f)) {
+            val fromLabel = if (type == EntryType.TRANSFER) "From account" else "Account"
+            val toWidth = if (type == EntryType.TRANSFER) selectorWidth("To account", accountNames[destinationId].orEmpty())
+                else selectorWidth("Currency", currency)
+            ResponsivePair(selectorWidth(fromLabel, accountNames[accountId].orEmpty()), toWidth, first = { modifier ->
+                Select(fromLabel, accountId, accounts.map { it.id },
+                    { accountNames[it] ?: "Choose account" }, modifier) {
                     accountId = it
                     if (entry != null) currencyOverride = null
                     manualAccount = ""
@@ -310,10 +313,11 @@ fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry
                     clearBankInput()
                     if (destinationId == it) destinationId = null
                 }
-                if (type != EntryType.TRANSFER) Select("Currency", currency, currencyCodes, { it }, Modifier.weight(.65f)) {
+            }) { modifier ->
+                if (type != EntryType.TRANSFER) Select("Currency", currency, currencyCodes, { it }, modifier) {
                     currencyOverride = it; manualAccount = ""; clearBudgetInput(); clearBankInput()
                 } else Select("To account", destinationId, destinations.map { it.id }, { accountNames[it] ?: "Choose account" },
-                    Modifier.weight(1f)) { destinationId = it; received = "" }
+                    modifier) { destinationId = it; received = "" }
             }
             if (type != EntryType.TRANSFER) {
                 val names = categories.associate { it.id to it.name }
@@ -428,6 +432,7 @@ fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry
 
 @Composable
 fun Confirm(title: String, description: String, dismiss: () -> Unit, action: String, confirm: () -> Unit) {
-    AlertDialog(onDismissRequest = dismiss, title = { Text(tr(title)) }, text = { Text(tr(description)) },
+    AlertDialog(onDismissRequest = dismiss, title = { ResponsiveTitle(tr(title)) },
+        text = { Text(tr(description), Modifier.verticalScroll(rememberScrollState())) },
         dismissButton = { TextButton(dismiss) { Text(tr("Cancel")) } }, confirmButton = { TextButton(confirm) { Text(action) } })
 }

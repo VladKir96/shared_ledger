@@ -1,0 +1,7 @@
+<resources>
+    <string name="nav_short_home">Домой</string>
+    <string name="nav_short_history">История</string>
+    <string name="nav_short_analytics">Итоги</string>
+    <string name="nav_short_planning">Планы</string>
+    <string name="nav_short_settings">Опции</string>
+</resources>

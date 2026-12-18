@@ -44,7 +44,7 @@ fun SettingsScreen(state: LedgerState, vm: LedgerViewModel, openUpdates: Boolean
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(::back) { Icon(Icons.Outlined.ArrowBack, tr("Back")) }
-                Text(tr(screen), style = MaterialTheme.typography.headlineSmall)
+                ResponsiveTitle(tr(screen))
             }
             when (screen) {
                 "Budgets" -> Budgets(state, vm)
@@ -63,7 +63,7 @@ fun SettingsScreen(state: LedgerState, vm: LedgerViewModel, openUpdates: Boolean
         }
     } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp, 14.dp, 20.dp, 22.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Text(tr("Settings"), style = MaterialTheme.typography.headlineLarge) }
+        item { ResponsiveTitle(tr("Settings"), style = MaterialTheme.typography.headlineLarge) }
         item {
             Panel {
                 SettingsLink("Budgets", state.budget?.name ?: "Create a budget", Icons.Outlined.AccountBalanceWallet, ::toggle)
@@ -117,7 +117,7 @@ private fun Budgets(state: LedgerState, vm: LedgerViewModel) {
                     if (state.budget?.id == budget.id) Icon(Icons.Outlined.CheckCircle, "Active budget")
                     else TextButton({ vm.select(budget.id) }) { Text(tr("Switch")) }
                 }
-                if (budget.role == Role.OWNER) Row {
+                if (budget.role == Role.OWNER) ActionRow {
                     TextButton({ editor = budget }) { Text(tr("Edit")) }
                     TextButton({ removal = budget }) { Text(tr("Delete")) }
                 }
@@ -207,19 +207,25 @@ private fun Accounts(state: LedgerState, vm: LedgerViewModel) {
             Panel(Modifier.fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth().clickable { details = account.id }, verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    CategoryMark(account.icon, account.color)
-                    Column(Modifier.weight(1f)) {
-                        Text(account.name, style = MaterialTheme.typography.titleMedium)
-                        Text(account.type.label() + if (account.archived) " · Archived" else "")
-                    }
-                    balances[account.id]?.let {
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(money(it.value, account.currency), style = MaterialTheme.typography.labelLarge)
-                            savings.equivalents[account.id]?.let { equivalent ->
-                                Text(valuationMoney(equivalent, displayCurrency, true), style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val balance = balances[account.id]
+                    val native = balance?.let { money(it.value, account.currency) }
+                    val converted = savings.equivalents[account.id]?.let { valuationMoney(it, displayCurrency, true) }
+                    val type = MaterialTheme.typography
+                    val required = maxOf(textWidth(native.orEmpty(), type.labelLarge), textWidth(converted.orEmpty(), type.labelSmall))
+                    ResponsivePair(144.dp, required, Modifier.weight(1f), first = { modifier ->
+                        Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            CategoryMark(account.icon, account.color)
+                            Column(Modifier.weight(1f)) {
+                                Text(account.name, style = type.titleMedium)
+                                Text(account.type.label() + if (account.archived) " · Archived" else "")
                             }
-                            if (it.pending > 0) Text(tr("Partial balance"), style = MaterialTheme.typography.labelSmall)
+                        }
+                    }) { modifier ->
+                        Column(modifier, horizontalAlignment = Alignment.End) {
+                            if (native != null) AmountText(native, style = type.labelLarge)
+                            if (converted != null) AmountText(converted, style = type.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (balance != null && balance.pending > 0) Text(tr("Partial balance"), style = type.labelSmall)
                         }
                     }
                     if (canAdjust) Box {
@@ -233,7 +239,7 @@ private fun Accounts(state: LedgerState, vm: LedgerViewModel) {
                         }
                     }
                 }
-                if (budget.role == Role.OWNER) Row {
+                if (budget.role == Role.OWNER) ActionRow {
                     TextButton({ editor = account }) { Text(tr("Edit")) }
                     TextButton({
                         vm.execute(if (account.archived) "Account restored" else "Account archived") {
@@ -256,11 +262,11 @@ private fun Accounts(state: LedgerState, vm: LedgerViewModel) {
     }
     state.ledger.accounts.find { it.id == details }?.let { account ->
         val balance = balances[account.id]
-        AlertDialog(onDismissRequest = { details = null }, title = { Text(account.name) }, text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        AlertDialog(onDismissRequest = { details = null }, title = { ResponsiveTitle(account.name) }, text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(tr(account.type.label()) + " · " + account.currency)
-                Text(tr("Opening balance") + " · " + money(account.opening.decimal(), account.currency))
-                balance?.let { Text(tr("Current balance") + " · " + money(it.value, account.currency)) }
+                FinancialLine(tr("Opening balance") + " · " + money(account.opening.decimal(), account.currency))
+                balance?.let { FinancialLine(tr("Current balance") + " · " + money(it.value, account.currency)) }
                 if (balance != null && balance.pending > 0) Text(tr("Partial balance"))
             }
         }, confirmButton = {
@@ -315,18 +321,19 @@ private fun Categories(state: LedgerState, vm: LedgerViewModel) {
     var dragged by remember { mutableStateOf<String?>(null) }
     val canEdit = budget.role == Role.OWNER
     Column(Modifier.padding(horizontal = 18.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(type == EntryType.EXPENSE, { type = EntryType.EXPENSE }, { Text(tr("Expenses")) })
-            FilterChip(type == EntryType.INCOME, { type = EntryType.INCOME }, { Text(tr("Income")) })
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            FilterChip(showArchived, { showArchived = !showArchived }, { Text(tr("Archived")) })
-            Spacer(Modifier.weight(1f))
-            if (canEdit) TextButton({ editor = Category(id(), budget.id, "", type, "more", categoryColors.first(), all.size) }) {
-                Icon(Icons.Outlined.Add, null); Text(tr("Add category"))
-            }
-        }
         LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
+            item {
+                ActionRow {
+                    FilterChip(type == EntryType.EXPENSE, { type = EntryType.EXPENSE }, { Text(tr("Expenses")) })
+                    FilterChip(type == EntryType.INCOME, { type = EntryType.INCOME }, { Text(tr("Income")) })
+                }
+                ActionRow {
+                    FilterChip(showArchived, { showArchived = !showArchived }, { Text(tr("Archived")) })
+                    if (canEdit) TextButton({ editor = Category(id(), budget.id, "", type, "more", categoryColors.first(), all.size) }) {
+                        Icon(Icons.Outlined.Add, null); Text(tr("Add category"))
+                    }
+                }
+            }
             items(ordered, key = { it.id }) { category ->
                 Surface(shape = RoundedCornerShape(12.dp), color = if (dragged == category.id)
                     MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface) {
@@ -426,7 +433,7 @@ fun IconColor(icon: String, onIcon: (String) -> Unit, color: Long, onColor: (Lon
         categoryColors.chunked(4).forEach { row ->
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 row.forEachIndexed { _, value ->
-                    IconButton({ onColor(value) }, Modifier.size(42.dp)) {
+                    IconButton({ onColor(value) }, Modifier.size(48.dp)) {
                         Icon(if (value == color) Icons.Outlined.CheckCircle else Icons.Outlined.Circle,
                             "Color %06X".format(value and 0xFFFFFF), tint = Color(value))
                     }
@@ -438,7 +445,7 @@ fun IconColor(icon: String, onIcon: (String) -> Unit, color: Long, onColor: (Lon
 
 @Composable
 fun EditDialog(title: String, dismiss: () -> Unit, enabled: Boolean, save: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    AlertDialog(onDismissRequest = dismiss, title = { Text(tr(title)) },
+    AlertDialog(onDismissRequest = dismiss, title = { ResponsiveTitle(tr(title), style = MaterialTheme.typography.titleLarge) },
         text = { Column(Modifier.heightIn(max = 470.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp), content = content) },
         dismissButton = { TextButton(dismiss) { Text(tr("Cancel")) } },
@@ -447,7 +454,7 @@ fun EditDialog(title: String, dismiss: () -> Unit, enabled: Boolean, save: () ->
 
 @Composable
 private fun Appearance(state: LedgerState, vm: LedgerViewModel) {
-    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Select("Theme", state.preferences.theme, ThemeMode.entries, { it.label() }, Modifier.fillMaxWidth()) { mode ->
             vm.execute { vm.repository.preferences { it.copy(theme = mode) } }
         }

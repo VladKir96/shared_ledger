@@ -1,0 +1,7 @@
+<resources>
+    <string name="nav_short_home">Home</string>
+    <string name="nav_short_history">History</string>
+    <string name="nav_short_analytics">Stats</string>
+    <string name="nav_short_planning">Plan</string>
+    <string name="nav_short_settings">Settings</string>
+</resources>

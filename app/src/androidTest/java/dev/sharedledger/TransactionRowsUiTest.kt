@@ -2,6 +2,7 @@ package dev.sharedledger
 
 import android.graphics.Bitmap
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
@@ -18,6 +19,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.text.NumberFormat
 import java.time.LocalDate
 import kotlin.math.abs
 
@@ -69,20 +71,28 @@ class TransactionRowsUiTest {
             vm.filters.value = Filters()
             ui.waitUntil(12_000) { vm.state.value.budget?.id == budget.id && vm.state.value.entries.size == 4 }
             val home = ui.onNodeWithTag("home-list")
+            if (capture != null) screenshot("overview-$capture.png")
             home.performScrollToNode(hasText(note))
             capture?.let { screenshot("recent-activity-$it.png") }
+            // The app language can change grouping and decimal separators on Android.
+            val numbers = NumberFormat.getNumberInstance(LedgerFormats.locale).apply {
+                minimumFractionDigits = 2
+                maximumFractionDigits = 2
+            }
+            fun rsd(value: String) = numbers.format(value.toBigDecimal()) + " RSD"
+            fun usd(value: String) = numbers.format(value.toBigDecimal()) + " USD"
             val converted = row(hasText(note))
-            val unnoted = row(hasText("−820.00 RSD"))
+            val unnoted = row(hasText("−" + rsd("820")))
             val refund = row(hasText(refundNote))
-            val transfer = row(hasText("1,234,567,890,123,456.78 RSD"))
+            val transfer = row(hasText(rsd(large)))
             if (capture != "before") {
                 ui.onAllNodesWithTag("transaction-divider", useUnmergedTree = true).assertCountEquals(3)
                 assertNote(converted, theatre.name, anna.name, note)
                 assertNote(refund, income.name, anna.name, refundNote)
                 inRow(unnoted, hasTestTag("transaction-note")).assertDoesNotExist()
                 inRow(unnoted, hasText(marko.name)).assertExists()
-                assertAmounts(converted, "−1,660.00 RSD", "≈ −15.54 USD")
-                assertAmounts(refund, "+2,000.00 RSD")
+                assertAmounts(converted, "−" + rsd("1660"), "≈ −" + usd("15.54"))
+                assertAmounts(refund, "+" + rsd("2000"))
             }
 
             ui.onNodeWithTag("tab-history").performClick()
@@ -90,6 +100,10 @@ class TransactionRowsUiTest {
             val expand = hasTestTag("expand-all-groups")
             history.performScrollToNode(expand)
             ui.onNode(expand).performClick()
+            val header = hasTestTag("history-group-$today")
+            history.performScrollToNode(header)
+            ui.onAllNodes(hasAnyAncestor(header) and SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange),
+                useUnmergedTree = true).assertCountEquals(0)
             history.performScrollToNode(hasText(note))
             if (capture != null) {
                 history.performScrollToIndex(5)
@@ -99,9 +113,9 @@ class TransactionRowsUiTest {
             if (capture != "before") {
                 ui.onAllNodesWithTag("transaction-divider", useUnmergedTree = true).assertCountEquals(0)
                 assertNote(converted, theatre.name, anna.name, note)
-                assertAmounts(converted, "−1,660.00 RSD", "≈ −15.54 USD")
-                history.performScrollToNode(hasText("1,234,567,890,123,456.78 RSD"))
-                assertAmounts(transfer, "1,234,567,890,123,456.78 RSD", "10,500.00 USD")
+                assertAmounts(converted, "−" + rsd("1660"), "≈ −" + usd("15.54"))
+                history.performScrollToNode(hasText(rsd(large)))
+                assertAmounts(transfer, rsd(large), usd("10500"))
                 inRow(transfer, hasTestTag("transaction-note")).assertDoesNotExist()
                 inRow(transfer, hasText("Everyday cash → Bakai bank Visa")).assertExists()
                 inRow(transfer, hasText(marko.name)).assertExists()
@@ -113,7 +127,7 @@ class TransactionRowsUiTest {
                 vm.filters.value = Filters(account = card.id)
                 ui.waitUntil(6_000) { vm.state.value.historyEntries.size == 2 }
                 history.performScrollToNode(hasText(note))
-                assertAmounts(converted, "−1,660.00 RSD", "≈ −15.54 USD")
+                assertAmounts(converted, "−" + rsd("1660"), "≈ −" + usd("15.54"))
             }
         } finally {
             runBlocking {

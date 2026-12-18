@@ -95,11 +95,11 @@ internal fun HistoryChart(history: FinancialHistory, currency: String, tag: Stri
     val next = tr("Next point")
     Text(currency, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-        Column(Modifier.width(77.dp).height(164.dp), verticalArrangement = Arrangement.SpaceBetween,
+        Column(Modifier.fillMaxWidth(.32f).height(164.dp), verticalArrangement = Arrangement.SpaceBetween,
             horizontalAlignment = Alignment.End) {
             ticks.forEach { tick ->
                 val amount = tick.setScale(currencyScale(currency), RoundingMode.HALF_EVEN).storage()
-                Text(groupAmount(amount), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                AmountText(groupAmount(amount),
                     textAlign = TextAlign.End, style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -181,9 +181,8 @@ internal fun HistoryChart(history: FinancialHistory, currency: String, tag: Stri
                         drawLine(colors[index], Offset(0f, center.y), Offset(size.width, center.y), 2.dp.toPx(),
                             pathEffect = linePattern(index, density))
                     }
-                    Text(row.name, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                    Text(descriptions[index], Modifier.weight(1f, fill = false), textAlign = TextAlign.End,
-                        style = MaterialTheme.typography.labelMedium)
+                    LabelAndAmount(row.name, descriptions[index], Modifier.weight(1f),
+                        MaterialTheme.typography.bodySmall, MaterialTheme.typography.labelMedium)
                 }
             }
         }

@@ -123,7 +123,7 @@ fun CloudSettings(state: LedgerState, vm: LedgerViewModel, onBudgetJoined: () ->
                     Text("${scopedChanges.size} pending · ${failures.size} failed · ${conflicts.size} conflicts")
                     Text(lastSync?.let { "Last successful sync · ${DateFormat.getDateTimeInstance().format(Date(it))}" }
                         ?: "Last successful sync hasn’t been recorded")
-                    Row {
+                    ActionRow {
                         TextButton({ vm.execute { vm.sync.synchronize(retryFailed = true) } }, enabled = !status.running) {
                             Text(if (failures.isEmpty()) tr("Sync now") else "Retry sync")
                         }
@@ -160,10 +160,11 @@ fun CloudSettings(state: LedgerState, vm: LedgerViewModel, onBudgetJoined: () ->
                 Panel(Modifier.fillMaxWidth()) {
                     Text("${budget.name} members", style = MaterialTheme.typography.titleMedium)
                     state.ledger.members.filter { it.active }.forEach { member ->
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(member.name, Modifier.weight(1f))
+                        ActionRow {
+                            Text(member.name)
                             if (ownerShared && member.role != Role.OWNER) {
-                                Select("Role", member.role, listOf(Role.EDITOR, Role.VIEWER), { it.label() }, Modifier.width(108.dp)) {
+                                Select("Role", member.role, listOf(Role.EDITOR, Role.VIEWER), { it.label() },
+                                    Modifier.width(selectorWidth("Role", tr(member.role.label())))) {
                                     vm.execute("Role updated") { vm.sync.memberAccess(budget.id, member.userId, it.name) }
                                 }
                                 IconButton({ revoking = member }) { Icon(Icons.Outlined.PersonRemove, "Revoke ${member.name}'s access") }
@@ -223,7 +224,7 @@ fun CloudSettings(state: LedgerState, vm: LedgerViewModel, onBudgetJoined: () ->
                 token = null
             }) { Text(tr("Share")) }
         }, dismissButton = {
-            Row {
+            ActionRow {
                 TextButton({
                     context.getSystemService(ClipboardManager::class.java)
                         .setPrimaryClip(ClipData.newPlainText("SharedLedger invitation", code))

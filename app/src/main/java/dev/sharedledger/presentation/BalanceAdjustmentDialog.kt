@@ -86,7 +86,7 @@ internal fun BalanceAdjustmentDialog(
         }
     }) {
         Text("${account.name} · ${account.currency}", style = MaterialTheme.typography.titleMedium)
-        Text(stringResource(R.string.adjustment_calculated_balance, money(live.value, account.currency)))
+        FinancialLine(stringResource(R.string.adjustment_calculated_balance, money(live.value, account.currency)))
         AmountField(tr("Actual balance"), actualText, { actualText = it }, Modifier.fillMaxWidth(), tag = "actual-balance",
             isError = actualText.isNotBlank() && entered == null, calculatorValue = {
                 parseCurrencyInput(it.storage())?.forCurrency(account.currency)
@@ -94,7 +94,7 @@ internal fun BalanceAdjustmentDialog(
         TextButton({
             actualText = if (actualText.startsWith('-')) actualText.drop(1) else "-" + actualText.removePrefix("+")
         }) { Text(tr("Change balance sign")) }
-        Text(stringResource(R.string.adjustment_change,
+        FinancialLine(stringResource(R.string.adjustment_change,
             if (delta == null || changed || live.pending > 0) "—"
             else if (delta.signum() == 0) money(BigDecimal.ZERO, account.currency) else adjustmentMoney(delta, account.currency)))
         DateButton(tr("Date"), effective.toLocalDate(), Modifier.fillMaxWidth()) {

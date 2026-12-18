@@ -76,7 +76,7 @@ internal fun ReminderEditor(
             }) { Icon(Icons.Outlined.DeleteOutline, tr("Remove reminder")) }
         }
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    ActionRow {
         TextButton({ custom = true }, enabled = value.offsets.size < MAX_REMINDER_OFFSETS) { Text(tr("Add custom reminder")) }
         TextButton({ onChange(value.copy(enabled = false, offsets = emptyList())) }) { Text(tr("Remove all reminders")) }
     }

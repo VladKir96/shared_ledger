@@ -30,10 +30,9 @@ internal fun RecentTemplates(state: LedgerState, vm: LedgerViewModel, type: Entr
     var open by remember { mutableStateOf(false) }
     val quick = quickTemplates(choices, usages)
     Column(Modifier.fillMaxWidth().testTag("recent-templates")) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (quick.isNotEmpty()) Text(tr("Recent templates"), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-            TextButton({ open = true }) { Text(tr("All templates")) }
-        }
+        if (quick.isNotEmpty()) {
+            SectionWithAction(tr("Recent templates"), tr("All templates"), MaterialTheme.typography.labelLarge) { open = true }
+        } else TextButton({ open = true }) { Text(tr("All templates")) }
         if (quick.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items(quick, key = { it.first.id }) { (record, template) ->
                 OutlinedButton({ onUse(record.id, template) }, Modifier.widthIn(max = 200.dp), contentPadding = PaddingValues(6.dp)) {
@@ -69,7 +68,7 @@ private fun TemplateChoice(ledger: Ledger, item: Template, defaultCurrency: Stri
         Column(Modifier.weight(1f, fill = false)) {
             Text(item.name.ifBlank { suggestedTemplateName(item.note, category?.name, tr("Transaction template")) },
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            item.amount?.let { Text(money(it.decimal(), item.currencyOr(defaultCurrency)), style = MaterialTheme.typography.labelSmall) }
+            item.amount?.let { AmountText(money(it.decimal(), item.currencyOr(defaultCurrency)), style = MaterialTheme.typography.labelSmall) }
         }
     }
 }

@@ -1,5 +1,8 @@
 package dev.sharedledger.presentation
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -32,14 +35,14 @@ internal fun PlanningScreen(
     Column(Modifier.fillMaxSize()) {
         if (screen != "Shopping lists") Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (screen.isNotEmpty()) IconButton({ screen = "" }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("Back")) }
-            Text(tr(screen.ifEmpty { "Planning" }), style = MaterialTheme.typography.headlineSmall)
+            ResponsiveTitle(tr(screen.ifEmpty { "Planning" }))
         }
         when (screen) {
             "Spending limits" -> LimitsScreen(state, vm, onLimit)
             "Shopping lists" -> ShoppingScreen(state, vm) { screen = "" }
             "Savings goals" -> GoalsScreen(state, vm)
             "Payment calendar" -> PaymentsScreen(state, vm, openEntry = onEntry, complete = onPayment)
-            else -> Column(Modifier.padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            else -> Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 val budget = state.budget
                 if (budget != null) Select("Budget", budget, state.budgets, { it.name }, Modifier.fillMaxWidth()) { vm.select(it.id) }
                 Panel {
@@ -98,12 +101,12 @@ private fun LimitsScreen(state: LedgerState, vm: LedgerViewModel, onLimit: (Stri
                     Text(category?.name ?: tr("Category"), style = MaterialTheme.typography.titleLarge)
                 }
                 Text("${requireNotNull(use.window.from).shortDate()} – ${requireNotNull(use.window.to).shortDate()}")
-                Text("${valuationMoney(use.total.amount, limit.currency, use.total.approximate)} / ${money(use.cap, limit.currency)}")
+                FinancialLine("${valuationMoney(use.total.amount, limit.currency, use.total.approximate)} / ${money(use.cap, limit.currency)}")
                 PlanProgress(use.total.amount, use.cap)
-                Text("${tr(if (use.remaining.signum() < 0) "Over limit" else "Remaining")} · ${money(use.remaining.abs(), limit.currency)}")
+                FinancialLine("${tr(if (use.remaining.signum() < 0) "Over limit" else "Remaining")} · ${money(use.remaining.abs(), limit.currency)}")
                 Text("${tr("Days remaining")} · ${use.daysLeft}")
                 if (use.total.pending > 0) Text(tr("Partial total"))
-                Row {
+                ActionRow {
                     TextButton({ onLimit(limit.categoryId, use.window) }) { Text(tr("View transactions")) }
                     if (allowed) TextButton({ editor = record.id to limit }) { Text(tr("Edit")) }
                 }

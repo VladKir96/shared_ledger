@@ -76,8 +76,7 @@ internal fun TemplatesScreen(state: LedgerState, vm: LedgerViewModel) {
                     Column(Modifier.weight(1f)) {
                         Text(displayName,
                             style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(listOfNotNull(tr(template.type.label()), template.amount?.let { money(it.decimal(), template.currencyOr(budget.currency)) },
-                            tr(if (record.shared) "Shared" else "Personal")).joinToString(" · "))
+                        Text(listOf(tr(template.type.label()), tr(if (record.shared) "Shared" else "Personal")).joinToString(" · "))
                     }
                     if (allowed) {
                         var menu by remember { mutableStateOf(false) }
@@ -109,6 +108,7 @@ internal fun TemplatesScreen(state: LedgerState, vm: LedgerViewModel) {
                         }
                     }
                 }
+                template.amount?.let { AmountText(money(it.decimal(), template.currencyOr(budget.currency))) }
             }
         }
     }

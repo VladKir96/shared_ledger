@@ -2,6 +2,8 @@ package dev.sharedledger.presentation
 
 import android.app.DatePickerDialog
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -48,10 +50,12 @@ fun Period.title(): String = when (mode) {
 fun <T> Select(label: String, current: T, options: List<T>, describe: (T) -> String, modifier: Modifier = Modifier, onSelect: (T) -> Unit) {
     var show by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    OutlinedButton(onClick = { show = true }, modifier = modifier, shape = RoundedCornerShape(12.dp), enabled = options.isNotEmpty()) {
+    OutlinedButton(onClick = { show = true }, modifier = modifier, shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp), enabled = options.isNotEmpty()) {
         Column(Modifier.weight(1f)) {
-            Text(tr(label), style = MaterialTheme.typography.labelSmall)
-            Text(tr(describe(current)), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            ResponsiveTitle(tr(label), style = MaterialTheme.typography.labelSmall)
+            val selection = tr(describe(current))
+            if (current is Enum<*>) ResponsiveTitle(selection, style = MaterialTheme.typography.labelLarge)
+            else Text(selection, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Icon(Icons.Outlined.ExpandMore, null, Modifier.size(18.dp))
     }
@@ -86,10 +90,10 @@ fun DateButton(label: String, date: LocalDate, modifier: Modifier = Modifier, on
     OutlinedButton({
         DatePickerDialog(context, { _, year, month, day -> onDate(LocalDate.of(year, month + 1, day)) },
             date.year, date.monthValue - 1, date.dayOfMonth).show()
-    }, modifier, shape = RoundedCornerShape(12.dp)) {
+    }, modifier, shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(10.dp)) {
         Icon(Icons.Outlined.CalendarToday, null, Modifier.size(16.dp))
         Spacer(Modifier.width(8.dp))
-        Text(listOf(tr(label), date.shortDate()).filter { it.isNotBlank() }.joinToString(" "), maxLines = 1)
+        Text(listOf(tr(label), date.shortDate()).filter { it.isNotBlank() }.joinToString(" "))
     }
 }
 
@@ -113,7 +117,7 @@ fun PeriodControl(period: Period, onPeriod: (Period) -> Unit, extended: Boolean 
             TextButton({ show = true }, Modifier.weight(1f)) {
                 Icon(Icons.Outlined.CalendarToday, null, Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(tr(period.title()), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                ResponsiveTitle(tr(period.title()), style = MaterialTheme.typography.labelLarge)
             }
             IconButton({ onPeriod(period.shift(1)) }, enabled = period.mode != PeriodMode.ALL) { Icon(Icons.Outlined.ChevronRight, "Next period") }
         }
@@ -121,7 +125,7 @@ fun PeriodControl(period: Period, onPeriod: (Period) -> Unit, extended: Boolean 
     if (show) AlertDialog(
         onDismissRequest = { show = false }, title = { Text(tr("Date range")) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Select("Period", mode, modes, { if (it == PeriodMode.SPECIFIC) "Specific date" else it.label() }, Modifier.fillMaxWidth()) { mode = it }
                 if (mode != PeriodMode.ALL) DateButton(if (mode == PeriodMode.CUSTOM) "From" else "", from, Modifier.fillMaxWidth()) { from = it }
                 if (mode == PeriodMode.CUSTOM) DateButton("Through", to, Modifier.fillMaxWidth()) { to = it }
@@ -242,8 +246,7 @@ private fun EntryAmounts(lines: List<String>, type: EntryType, date: String, acc
 @Composable
 fun TransactionAmountBlock(amounts: TransactionAmounts, type: EntryType, budget: String) {
     val labels = transactionAmountLabels(amounts, type, budget)
-    TransactionAmountLines(listOf(labels.first()) + labels.drop(1).takeIf { it.isNotEmpty() }
-        ?.let { listOf(it.joinToString(" · ")) }.orEmpty(), type)
+    TransactionAmountLines(labels, type)
 }
 
 @Composable
@@ -263,9 +266,9 @@ private fun TransactionAmountLines(lines: List<String>, type: EntryType) {
         EntryType.INCOME -> MaterialTheme.colorScheme.primary
         EntryType.TRANSFER, EntryType.BALANCE_ADJUSTMENT -> MaterialTheme.colorScheme.onSurface
     }
-    Text(lines.first(), color = color, style = MaterialTheme.typography.titleSmall,
+    AmountText(lines.first(), color = color, style = MaterialTheme.typography.titleSmall,
         fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End)
-    for (line in lines.drop(1)) Text(line, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    for (line in lines.drop(1)) AmountText(line, color = MaterialTheme.colorScheme.onSurfaceVariant,
         style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.End)
 }
 

@@ -86,11 +86,11 @@ internal fun PeriodComparisonPanel(state: LedgerState, insideSection: Boolean = 
             TotalComparisonBars(data.periods.map { it.total }, labels, colors)
             data.periods.forEachIndexed { index, period ->
                 Text("${labels[index]} · ${period.days} ${tr("days")}", style = MaterialTheme.typography.labelMedium)
-                Text(comparisonMoney(period.total, currency) + " · " +
+                FinancialLine(comparisonMoney(period.total, currency) + " · " +
                     if (period.total.hasAmount || period.total.pending == 0) "${money(period.perDay, currency)} / ${tr("day")}"
                     else tr("Rate pending"))
             }
-            Text(changeLabel(data.periods.first().total, data.periods[base].total, currency))
+            FinancialLine(changeLabel(data.periods.first().total, data.periods[base].total, currency))
             Text(tr("Cumulative spending"), style = MaterialTheme.typography.titleMedium)
             val count = data.periods.maxOf { it.cumulative.size }
             val step = comparisonStep(active)
@@ -146,7 +146,7 @@ private fun TotalComparisonBars(totals: List<DirectionTotal>, labels: List<Strin
         }
     }
     labels.forEachIndexed { index, name ->
-        Text("${index + 1} · $name", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text("${index + 1} · $name", style = MaterialTheme.typography.labelSmall)
     }
 }
 
@@ -189,11 +189,11 @@ private fun ComparisonCategoryList(data: ExpenseComparison, categories: List<Cat
         }
         val maximum = values.maxOf { it.amount }.coerceAtLeast(BigDecimal.ONE)
         values.forEachIndexed { index, total ->
-            Text("${labels[index]} · ${comparisonMoney(total, currency)}", style = MaterialTheme.typography.bodySmall)
+            FinancialLine("${labels[index]} · ${comparisonMoney(total, currency)}", style = MaterialTheme.typography.bodySmall)
             val ratio = percent(total.amount, maximum)?.movePointLeft(2)?.toFloat() ?: 0f
             FinancialProgressBar(progress = { ratio.coerceIn(0f, 1f) }, color = Color(colors[index]))
         }
-        Text(changeLabel(values.first(), values[base], currency), style = MaterialTheme.typography.labelMedium)
+        FinancialLine(changeLabel(values.first(), values[base], currency), style = MaterialTheme.typography.labelMedium)
     }
 }
 

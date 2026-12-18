@@ -155,7 +155,7 @@ internal fun PaymentsScreen(state: LedgerState, vm: LedgerViewModel, focus: Pair
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ navigateMonth(-1) }) { Icon(Icons.Outlined.ChevronLeft, tr("Previous period")) }
-                Text(Period(PeriodMode.MONTH, month.atDay(1)).title(), style = MaterialTheme.typography.titleMedium)
+                ResponsiveTitle(Period(PeriodMode.MONTH, month.atDay(1)).title(), Modifier.weight(1f, fill = false), MaterialTheme.typography.titleMedium)
                 IconButton({ navigateMonth(1) }) { Icon(Icons.Outlined.ChevronRight, tr("Next period")) }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -200,7 +200,7 @@ internal fun PaymentsScreen(state: LedgerState, vm: LedgerViewModel, focus: Pair
                                     colors = ButtonDefaults.textButtonColors(containerColor = if (selected == day)
                                         MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)) {
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text(number.toString())
+                                        AmountText(number.toString(), style = MaterialTheme.typography.labelLarge)
                                         for (line in markers.chunked(3)) Row {
                                             for (marker in line) PaymentStatusIcon(marker, Modifier.size(10.dp))
                                         }
@@ -234,17 +234,14 @@ internal fun PaymentsScreen(state: LedgerState, vm: LedgerViewModel, focus: Pair
                             }
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(item.day.shortDate(), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                        Text((if (item.payment.type == EntryType.INCOME) "+" else "−") + money(item.payment.amount.decimal(), item.payment.currency),
-                            style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.End)
-                    }
+                    val sign = if (item.payment.type == EntryType.INCOME) "+" else "−"
+                    LabelAndAmount(item.day.shortDate(), sign + money(item.payment.amount.decimal(), item.payment.currency),
+                        labelStyle = MaterialTheme.typography.bodySmall, amountStyle = MaterialTheme.typography.titleMedium)
                     val responsible = item.payment.assignee?.let { members[it] ?: tr("Former member") } ?: tr("Shared responsibility")
                     Text("${tr("Assigned member")} · $responsible", style = MaterialTheme.typography.bodySmall)
                     item.entry?.let { actual ->
                         val payer = members[actual.payer] ?: members[actual.creator]
-                        Text(listOfNotNull(tr("Recorded"), money(actual.amount.decimal(), actual.currency), payer).joinToString(" · "),
+                        FinancialLine(listOfNotNull(tr("Recorded"), money(actual.amount.decimal(), actual.currency), payer).joinToString(" · "),
                             style = MaterialTheme.typography.bodySmall)
                     }
                     TextButton({ actions = item }) { Text(tr("Payment details")) }
@@ -259,7 +256,7 @@ internal fun PaymentsScreen(state: LedgerState, vm: LedgerViewModel, focus: Pair
             Column(Modifier.heightIn(max = 430.dp).verticalScroll(rememberScrollState())) {
                 Text(item.payment.name)
                 Text(item.day.shortDate())
-                Text(money(item.payment.amount.decimal(), item.payment.currency))
+                AmountText(money(item.payment.amount.decimal(), item.payment.currency))
                 PaymentStatusMark(item.status, item.payment.type)
                 item.entry?.let { actual ->
                     TextButton({ actions = null; openEntry(actual) }) { Text(tr("View linked transaction")) }

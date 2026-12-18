@@ -3,8 +3,6 @@ package dev.sharedledger.presentation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -24,7 +22,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -94,11 +91,21 @@ private fun PlannedCashFlowCard(summary: PlannedCashFlow, currency: String, chec
             }
         }
         HorizontalDivider(color = colors.outlineVariant)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            PaymentCount(summary.completed, tr("Completed"), incomeColor, Modifier.weight(1f).testTag("payment-count-completed"))
-            PaymentCount(summary.remaining, tr("Remaining"), colors.onSurface, Modifier.weight(1f).testTag("payment-count-remaining"))
-            PaymentCount(summary.overdue, tr("Overdue"), if (summary.overdue > 0) expenseColor else colors.onSurface,
-                Modifier.weight(1f).testTag("payment-count-overdue"), alert = summary.overdue > 0)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val labels = listOf(tr("Completed"), tr("Remaining"), tr("Overdue"))
+            val standard = MaterialTheme.typography.labelSmall
+            val slot = (maxWidth - 8.dp) / 3 - 1.dp
+            val style = if (labels.all { textWidth(it, standard) <= slot }) standard else standard.copy(fontSize = 10.sp)
+            val stacked = labels.any { textWidth(it, style) > slot }
+            @Composable
+            fun counts(modifier: Modifier) {
+                PaymentCount(summary.completed, labels[0], incomeColor, modifier.testTag("payment-count-completed"), style, stacked)
+                PaymentCount(summary.remaining, labels[1], colors.onSurface, modifier.testTag("payment-count-remaining"), style, stacked)
+                PaymentCount(summary.overdue, labels[2], if (summary.overdue > 0) expenseColor else colors.onSurface,
+                    modifier.testTag("payment-count-overdue"), style, stacked, alert = summary.overdue > 0)
+            }
+            if (stacked) Column { counts(Modifier.fillMaxWidth()) }
+            else Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { counts(Modifier.weight(1f)) }
         }
         if (showBreakdown) {
             val expansionState = stringResource(if (expanded) R.string.history_group_expanded else R.string.history_group_collapsed)
@@ -140,35 +147,25 @@ private fun CashFlowMetric(label: String, amount: String, color: Color, emphasiz
     val type = MaterialTheme.typography
     val labelStyle = type.bodyMedium.copy(fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Normal)
     val amountStyle = (if (emphasized) type.titleMedium else type.bodyMedium).copy(fontFeatureSettings = "tnum")
-    val measurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-    val minimumLabelWidth = label.split(' ').maxOf { measurer.measure(it, labelStyle, maxLines = 1).size.width }
-    val amountWidth = measurer.measure(amount, amountStyle, maxLines = 1).size.width
-    val metric = Modifier.semantics(mergeDescendants = true) {}
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        if (with(density) { (minimumLabelWidth + amountWidth).toDp() } + 8.dp <= maxWidth) {
-            Row(metric, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(label, Modifier.weight(1f), style = labelStyle)
-                Text(amount, color = color, style = amountStyle)
-            }
-        } else {
-            Column(metric) {
-                Text(label, style = labelStyle)
-                Text(amount, Modifier.fillMaxWidth(), color = color, style = amountStyle, textAlign = TextAlign.End)
-            }
-        }
-    }
+    LabelAndAmount(label, amount, Modifier.semantics(mergeDescendants = true) {}, labelStyle, amountStyle, color)
 }
 
 @Composable
-private fun PaymentCount(count: Int, label: String, valueColor: Color, modifier: Modifier, alert: Boolean = false) {
-    Column(modifier.semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(NumberFormat.getIntegerInstance(LedgerFormats.locale).format(count), color = valueColor,
-            style = MaterialTheme.typography.titleMedium)
-        BasicText(label, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.labelSmall.copy(textAlign = TextAlign.Center,
-                color = if (alert) valueColor else MaterialTheme.colorScheme.onSurfaceVariant),
-            autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = MaterialTheme.typography.labelSmall.fontSize, stepSize = .5.sp))
+private fun PaymentCount(count: Int, label: String, valueColor: Color, modifier: Modifier,
+                         style: TextStyle, stacked: Boolean, alert: Boolean = false) {
+    val number = NumberFormat.getIntegerInstance(LedgerFormats.locale).format(count)
+    val labelColor = if (alert) valueColor else MaterialTheme.colorScheme.onSurfaceVariant
+    val group = modifier.semantics(mergeDescendants = true) {}
+    if (stacked) {
+        Row(group, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = labelColor)
+            Text(number, color = valueColor, style = MaterialTheme.typography.titleMedium)
+        }
+    } else {
+        Column(group, horizontalAlignment = Alignment.CenterHorizontally) {
+            AmountText(number, color = valueColor, style = MaterialTheme.typography.titleMedium)
+            Text(label, style = style, color = labelColor)
+        }
     }
 }
 

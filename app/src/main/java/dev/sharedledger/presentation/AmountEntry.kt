@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -109,11 +110,11 @@ private fun AmountCalculator(
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(calculatorNumber.replace(expression) { groupAmount(it.value) }.ifEmpty { "0" }, Modifier.fillMaxWidth(),
+                AmountText(calculatorNumber.replace(expression) { groupAmount(it.value) }.ifEmpty { "0" }, Modifier.fillMaxWidth(),
                     textAlign = TextAlign.End, style = MaterialTheme.typography.bodyMedium)
-                Text(result?.storage()?.let(::groupAmount) ?: "—",
-                    Modifier.fillMaxWidth().testTag("calculator-result"),
-                    textAlign = TextAlign.End, style = MaterialTheme.typography.headlineSmall, maxLines = 2)
+                AmountText(result?.storage()?.let(::groupAmount) ?: "—",
+                    Modifier.fillMaxWidth().testTag("calculator-result").semantics(mergeDescendants = true) {},
+                    textAlign = TextAlign.End, style = MaterialTheme.typography.headlineSmall)
                 Row(Modifier.align(Alignment.End)) {
                     IconButton({ result?.let { amount -> scope.launch {
                         clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Amount", amount.storage())))
@@ -136,11 +137,11 @@ private fun AmountCalculator(
                 calculatorRows.forEach { row ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         row.forEach { key ->
-                            FilledTonalButton({ press(key) }, Modifier.weight(1f).heightIn(min = 46.dp)
+                            FilledTonalButton({ press(key) }, Modifier.weight(1f).heightIn(min = 48.dp)
                                 .testTag("calculator-key-$key"), contentPadding = PaddingValues(2.dp)) {
                                 when (key) {
                                     "⌫" -> Icon(Icons.AutoMirrored.Outlined.Backspace, stringResource(R.string.editor_backspace))
-                                    else -> Text(key)
+                                    else -> AmountText(key)
                                 }
                             }
                         }

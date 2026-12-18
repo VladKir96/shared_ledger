@@ -13,6 +13,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.sharedledger.R
@@ -30,14 +31,14 @@ internal fun TotalSavingsCard(value: TotalSavings, currency: String, loading: Bo
     Panel(Modifier.fillMaxWidth().testTag("total-savings")) {
         Text(tr("Total savings"), style = MaterialTheme.typography.titleLarge)
         if (loading) CircularProgressIndicator(Modifier.size(24.dp))
-        else Text(valuationMoney(value.total, currency, value.approximate), Modifier.testTag("total-savings-amount"),
+        else AmountText(valuationMoney(value.total, currency, value.approximate), Modifier.testTag("total-savings-amount").semantics(mergeDescendants = true) {},
             style = MaterialTheme.typography.headlineMedium)
         Select("Display currency", currency, currencyCodes, { it }, Modifier.fillMaxWidth(), onCurrency)
         if (value.missing.isNotEmpty()) Text(stringResource(R.string.savings_missing_rates, value.missing.joinToString(", ")),
             color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         if (value.partialBalance) Text(tr("Partial total · Some account movements are awaiting conversion."),
             color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-        if (value.negative.signum() < 0) Text("${tr("Negative balances")} · ${valuationMoney(value.negative, currency, value.approximateNegative)}",
+        if (value.negative.signum() < 0) FinancialLine("${tr("Negative balances")} · ${valuationMoney(value.negative, currency, value.approximateNegative)}",
             style = MaterialTheme.typography.bodySmall)
         if (value.distribution.isNotEmpty()) {
             Text(tr("Positive balances by currency"), style = MaterialTheme.typography.labelMedium)
