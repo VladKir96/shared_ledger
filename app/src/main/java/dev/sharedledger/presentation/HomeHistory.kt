@@ -63,12 +63,12 @@ internal fun OverviewHeader(budget: Budget?, budgets: List<Budget>, select: (Bud
         if (stacked) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 title(Modifier.fillMaxWidth())
-                if (budget != null) Select("Budget", budget, budgets, { it.name }, Modifier.fillMaxWidth(), select)
+                if (budget != null) Select("Budget", budget, budgets, { it.name }, Modifier.fillMaxWidth(), onSelect = select)
             }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(gap)) {
                 title(Modifier.weight(1f))
-                Select("Budget", budget, budgets, { it.name }, Modifier.width((available - required - gap).coerceAtMost(168.dp)), select)
+                Select("Budget", budget, budgets, { it.name }, Modifier.width((available - required - gap).coerceAtMost(168.dp)), onSelect = select)
             }
         }
     }
@@ -193,7 +193,7 @@ fun HistoryScreen(state: LedgerState, vm: LedgerViewModel, visit: Int, openEntry
         mutableStateOf(GroupExpansion(scope = expansionScope))
     }
     val expansion = expansionState.value.takeIf { it.scope == expansionScope } ?: GroupExpansion(scope = expansionScope)
-    val names = remember(state.ledger.categories) { state.ledger.categories.associate { it.id to it.name } }
+    val names = categoryLabels(state.ledger.categories)
     val accounts = remember(state.ledger.accounts) { state.ledger.accounts.associate { it.id to it.name } }
     val members = remember(state.ledger.members) { state.ledger.members.associate { it.userId to it.name } }
     val aggregated = remember(state.historyEntries, group, currency) { transactionGroups(state.historyEntries, currency, group::key) }
@@ -294,7 +294,7 @@ fun HistoryScreen(state: LedgerState, vm: LedgerViewModel, visit: Int, openEntry
             }
             if (expandedFilters) item {
                 Panel {
-                    Select("Category", state.filters.category, listOf(null) + names.keys, { names[it] ?: "All categories" }, Modifier.fillMaxWidth()) {
+                    CategorySelect("Category", state.filters.category, state.ledger.categories, Modifier.fillMaxWidth(), optional = true, fallback = "All categories") {
                         vm.filters.value = state.filters.copy(category = it)
                     }
                     Select("Account", state.filters.account, listOf(null) + accounts.keys, { accounts[it] ?: "All accounts" }, Modifier.fillMaxWidth()) {

@@ -27,6 +27,10 @@ import dagger.hilt.components.SingletonComponent
 import dev.sharedledger.MainActivity
 import dev.sharedledger.R
 import dev.sharedledger.data.ledgerJson
+import dev.sharedledger.data.CategoryLanguage
+import dev.sharedledger.data.LedgerRepository
+import dev.sharedledger.data.displayName
+import dev.sharedledger.data.resolveCategoryName
 import dev.sharedledger.domain.money
 import dev.sharedledger.domain.EntryType
 import java.time.ZoneId
@@ -80,7 +84,10 @@ data class PushDetails(
     @SerialName("payment_offset") val paymentOffset: Int? = null,
     @SerialName("payment_zone") val paymentZone: String? = null,
     @SerialName("payment_at") val paymentAt: Long? = null,
-    @SerialName("can_complete") val canComplete: Boolean = false
+    @SerialName("can_complete") val canComplete: Boolean = false,
+    @SerialName("category_id") val categoryId: String? = null,
+    @SerialName("category_default_key") val categoryDefaultKey: String? = null,
+    @SerialName("category_localized_names") val categoryLocalizedNames: Map<String, String>? = null
 ) {
     fun paymentAddress() = if (kind == "payment_reminder" && paymentDay != null)
         PaymentAddress.parse("$budgetId/$transactionId/$paymentDay") else null
@@ -91,7 +98,8 @@ class PushNotifications @Inject constructor(
     @ApplicationContext private val context: Context,
     private val cloud: CloudApi,
     private val auth: CloudAuth,
-    private val payments: PaymentNotifications
+    private val payments: PaymentNotifications,
+    private val repo: LedgerRepository
 ) {
     private val prefs = context.getSharedPreferences("ledger.push", Context.MODE_PRIVATE)
     private val manager = context.getSystemService(NotificationManager::class.java)
@@ -283,7 +291,15 @@ class PushNotifications @Inject constructor(
         ))
         val amount = details.amount?.toBigDecimalOrNull()?.let { runCatching { money(it, details.currency, resources.resources.configuration.locales[0]) }.getOrNull() }
         val amountTitle = if (amount == null) title else resources.getString(R.string.push_amount_title, title, amount)
-        val description = details.category?.let { category ->
+        val language = CategoryLanguage.resolve(resources.resources.configuration.locales[0].toLanguageTag())
+        val categoryName = if (details.categoryDefaultKey != null || details.categoryLocalizedNames != null) {
+            resolveCategoryName(details.categoryDefaultKey, details.category, details.categoryLocalizedNames, language)
+        } else {
+            details.categoryId?.let { repo.dao.category(it) }
+                ?.takeIf { repo.principal.value == user && it.budgetId == details.budgetId }?.displayName(language)
+                ?: details.category?.takeIf(String::isNotBlank)
+        }
+        val description = categoryName?.let { category ->
             val label = when (details.kind) {
                 "expense" -> R.string.push_expense_body
                 "income" -> R.string.push_income_body

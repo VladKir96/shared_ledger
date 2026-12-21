@@ -1,5 +1,7 @@
 package dev.sharedledger.data
 
+import dev.sharedledger.domain.EntryType
+
 import androidx.room.*
 import kotlinx.coroutines.flow.Flow
 
@@ -202,14 +204,34 @@ interface LedgerDao {
     entities = [Budget::class, Account::class, Category::class, Entry::class, Rule::class, Rate::class, Member::class,
         Preferences::class, PendingChange::class, RemoteVersion::class, RateCheck::class, RateSyncRecord::class, ImportLink::class,
         BankLearningReset::class, SyncCheckpoint::class, PlanningRecord::class, BalanceAdjustment::class, PrivateGoalReservations::class, TemplateUsage::class],
-    version = 11,
+    version = 12,
     exportSchema = true
 )
-@TypeConverters(BankConversionConverter::class)
+@TypeConverters(BankConversionConverter::class, CategoryNamesConverter::class)
 abstract class LedgerDatabase : RoomDatabase() {
     abstract fun ledger(): LedgerDao
 
     companion object {
+        val MIGRATION_11_12 = object : androidx.room.migration.Migration(11, 12) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE categories ADD COLUMN defaultCategoryKey TEXT")
+                db.execSQL("ALTER TABLE categories ADD COLUMN originalLanguage TEXT")
+                db.execSQL("ALTER TABLE categories ADD COLUMN localizedNames TEXT")
+                val legacy = db.query("SELECT id, budgetId, name, type, icon, color, `order` FROM categories").use { cursor ->
+                    buildList {
+                        while (cursor.moveToNext()) {
+                            val type = EntryType.entries.find { it.name == cursor.getString(3) } ?: continue
+                            add(Category(cursor.getString(0), cursor.getString(1), cursor.getString(2), type,
+                                cursor.getString(4), cursor.getLong(5), cursor.getInt(6)))
+                        }
+                    }
+                }
+                legacy.groupBy(Category::budgetId).values.flatMap(::identifyLegacyDefaults).forEach { row ->
+                    row.defaultCategoryKey?.let { db.execSQL("UPDATE categories SET defaultCategoryKey = ? WHERE id = ?", arrayOf(it, row.id)) }
+                }
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_categories_budgetId_type_defaultCategoryKey ON categories (budgetId, type, defaultCategoryKey)")
+            }
+        }
         val MIGRATION_10_11 = object : androidx.room.migration.Migration(10, 11) {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                 db.execSQL("CREATE TABLE IF NOT EXISTS template_usage (budgetId TEXT NOT NULL, principal TEXT NOT NULL, templateId TEXT NOT NULL, usedAt INTEGER NOT NULL, PRIMARY KEY (budgetId, principal, templateId), FOREIGN KEY (budgetId) REFERENCES budgets (id) ON UPDATE NO ACTION ON DELETE CASCADE)")
@@ -303,4 +325,14 @@ abstract class LedgerDatabase : RoomDatabase() {
             }
         }
     }
+}
+
+class CategoryNamesConverter {
+    @androidx.room.TypeConverter
+    fun encode(value: Map<String, String>?): String? =
+        value?.let { ledgerJson.encodeToString(kotlinx.serialization.serializer<Map<String, String>>(), it) }
+
+    @androidx.room.TypeConverter
+    fun decode(value: String?): Map<String, String>? =
+        value?.let { ledgerJson.decodeFromString(kotlinx.serialization.serializer<Map<String, String>>(), it) }
 }

@@ -192,12 +192,50 @@ class LedgerRepository @Inject constructor(val db: LedgerDatabase, private val r
         store(budget, current.copy(deletedAt = now, updatedAt = now))
     }
 
-    suspend fun saveCategory(value: Category) = db.withTransaction {
+    suspend fun saveCategory(value: Category, editingBase: Category? = null) = db.withTransaction {
         val budget = writable(value.budgetId, true)
         require(value.type.isCashFlow)
         val previous = dao.category(value.id)
         require(previous == null || previous.budgetId == budget.id && previous.type == value.type)
-        store(budget, value.copy(name = value.name.cleanName(), updatedAt = System.currentTimeMillis()))
+        require(previous?.defaultCategoryKey == null || previous.defaultCategoryKey == value.defaultCategoryKey ||
+            editingBase?.let { it.id == value.id && it.defaultCategoryKey == value.defaultCategoryKey } == true)
+        require(value.defaultCategoryKey == null || value.defaultDefinition() != null)
+        require(value.originalLanguage == null || CategoryLanguage.entries.any { it.tag == value.originalLanguage })
+        val draft = if (previous == null || editingBase == null) value else {
+            require(previous.id == editingBase.id)
+            val overrides = previous.localizedNames.orEmpty().toMutableMap()
+            for (language in CategoryLanguage.entries) {
+                val tag = language.tag
+                val edited = value.localizedNames?.get(tag)
+                if (edited != editingBase.localizedNames?.get(tag)) {
+                    if (edited == null) overrides.remove(tag) else overrides[tag] = edited
+                }
+            }
+            previous.copy(
+                name = if (value.name != editingBase.name) value.name else previous.name,
+                originalLanguage = if (value.originalLanguage != editingBase.originalLanguage) value.originalLanguage else previous.originalLanguage,
+                localizedNames = overrides,
+                icon = if (value.icon != editingBase.icon) value.icon else previous.icon,
+                color = if (value.color != editingBase.color) value.color else previous.color
+            )
+        }
+        store(budget, draft.copy(name = draft.name.cleanName(), localizedNames = normalizedCategoryNames(draft.localizedNames),
+            updatedAt = System.currentTimeMillis()), categoryBase = previous)
+    }
+
+    internal suspend fun restoreMissingCategories(budgetId: String, keys: Set<String>) = db.withTransaction {
+        val budget = writable(budgetId, true)
+        val current = dao.categories(budgetId)
+        val nextOrder = current.groupBy(Category::type).mapValues { (_, rows) ->
+            (rows.maxOf(Category::order).toLong() + 1).coerceAtMost(Int.MAX_VALUE.toLong())
+        }.toMutableMap()
+        for (definition in missingDefaults(current).filter { it.key in keys }) {
+            val value = definition.create(budgetId)
+            require(dao.category(value.id) == null) { "A category identifier already exists." }
+            val order = nextOrder.getOrDefault(value.type, 0L)
+            store(budget, value.copy(order = order.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()))
+            nextOrder[value.type] = order + 1
+        }
     }
 
     suspend fun reorder(categories: List<Category>) = db.withTransaction {
@@ -416,7 +454,7 @@ class LedgerRepository @Inject constructor(val db: LedgerDatabase, private val r
 
     internal suspend fun store(budget: Budget, value: LedgerRecord, rateOnly: Boolean = false, imported: Boolean = false,
                                payment: PaymentOccurrence? = null, adjustmentDayEnd: BigDecimal? = null,
-                               shoppingBase: String? = null) {
+                               shoppingBase: String? = null, categoryBase: Category? = null) {
         val (kind, encoded) = when (value) {
             is Budget -> { dao.put(value); "budget" to ledgerJson.encodeToString(value) }
             is Account -> { dao.put(value); "account" to ledgerJson.encodeToString(value) }
@@ -438,7 +476,12 @@ class LedgerRepository @Inject constructor(val db: LedgerDatabase, private val r
             val shoppingOriginal = shoppingBase?.let {
                 if (pending == null) JsonPrimitive(it) else ledgerJson.parseToJsonElement(pending.body).jsonObject[SHOPPING_BASE]
             }
+            val categoryOriginal = if (value !is Category) null else if (pending != null) {
+                ledgerJson.parseToJsonElement(pending.body).jsonObject[dev.sharedledger.sync.CATEGORY_BASE]
+            } else categoryBase?.let { ledgerJson.encodeToJsonElement(it) }
             val body = when {
+                categoryOriginal != null -> JsonObject(ledgerJson.parseToJsonElement(encoded).jsonObject +
+                    (dev.sharedledger.sync.CATEGORY_BASE to categoryOriginal)).toString()
                 shoppingOriginal != null -> JsonObject(ledgerJson.parseToJsonElement(encoded).jsonObject +
                     (SHOPPING_BASE to shoppingOriginal)).toString()
                 completion != null -> JsonObject(ledgerJson.parseToJsonElement(encoded).jsonObject +

@@ -110,11 +110,12 @@ internal fun PaymentsScreen(state: LedgerState, vm: LedgerViewModel, focus: Pair
     val agenda = if (result.first == period) result.second else emptyList()
     val records = remember(plans) { plans.filter { it.kind == PlanKind.PAYMENT }.associateBy { it.id } }
     val namelessPayment = tr("Payment")
+    val categoryLanguage = categoryLanguage()
     fun canDuplicate(item: AgendaItem) = allowed && (item.id in records || item.rule != null)
     fun duplicate(item: AgendaItem) {
         if (!canDuplicate(item)) return
         val name = item.payment.name.ifBlank {
-            state.ledger.categories.find { it.id == item.payment.categoryId }?.name ?: namelessPayment
+            state.ledger.categories.find { it.id == item.payment.categoryId }?.displayName(categoryLanguage) ?: namelessPayment
         }
         val copied = item.payment.copy(name = name).duplicateFrom(item.day, today, activeMembers)
         val shared = records[item.id]?.shared ?: (budget.type == BudgetType.SHARED && budget.principal != null)
@@ -221,7 +222,7 @@ internal fun PaymentsScreen(state: LedgerState, vm: LedgerViewModel, focus: Pair
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CategoryMark(category?.icon ?: "more", category?.color ?: budget.color)
                         Column(Modifier.weight(1f)) {
-                            Text(item.payment.name.ifBlank { category?.name ?: tr("Payment") }, style = MaterialTheme.typography.titleMedium,
+                            Text(item.payment.name.ifBlank { category?.localizedName() ?: tr("Payment") }, style = MaterialTheme.typography.titleMedium,
                                 textDecoration = if (item.status == PaymentStatus.SKIPPED) TextDecoration.LineThrough else null)
                             PaymentStatusMark(item.status, item.payment.type)
                         }
@@ -361,14 +362,14 @@ private fun PaymentEditor(state: LedgerState, vm: LedgerViewModel, request: Paym
     val schedule = PlannedPayment(name, type, category.orEmpty(), currency, amount, start.toString(), account,
         end?.toString(), frequency, interval.toIntOrNull()?.coerceIn(1, 366) ?: 1, assignee.takeIf { shared },
         note = note, reminder = reminder, deletedFrom = old?.deletedFrom)
-    val categories = state.ledger.categories.filter { it.type == type && !it.archived }.associate { it.id to it.name }
+    val categories = state.ledger.categories.filter { it.type == type && !it.archived }
     val accounts = state.ledger.accounts.filter { !it.archived }.associate { it.id to it.name }
     val dateValid = (copy == null || dateReviewed && start >= today) && (end?.let { it >= start } ?: true)
     val recipientsValid = copy == null || !shared ||
         (assignee == null || assignee in active) &&
             (reminder.mode != ReminderRecipients.SELECTED || reminder.members.all(active::containsKey))
     EditDialog(if (copy == null) "Scheduled payment" else "Duplicate payment", dismiss,
-        !busy && budget.role != Role.VIEWER && name.isNotBlank() && category in categories &&
+        !busy && budget.role != Role.VIEWER && name.isNotBlank() && categories.any { it.id == category } &&
             (account == null || account in accounts) && parseCurrencyInput(amount)?.signum() == 1 &&
             interval.toIntOrNull() in 1..366 && dateValid && recipientsValid &&
             (!reminder.enabled || reminder.offsets.isNotEmpty() &&
@@ -379,7 +380,7 @@ private fun PaymentEditor(state: LedgerState, vm: LedgerViewModel, request: Paym
     }) {
         Field(tr("Name"), name, { name = it })
         Select("Type", type, listOf(EntryType.EXPENSE, EntryType.INCOME), { it.label() }, Modifier.fillMaxWidth()) { type = it; category = null }
-        PlanSelect("Category", category, categories) { category = it }
+        CategorySelect("Category", category, categories, Modifier.fillMaxWidth()) { category = it }
         PlanSelect("Account", account, accounts, true, "None") { account = it }
         MonetaryTextField(tr("Expected amount"), amount, { amount = it }, Modifier.fillMaxWidth())
         Select("Currency", currency, currencyCodes, { it }, Modifier.fillMaxWidth()) { currency = it }

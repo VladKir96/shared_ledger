@@ -51,7 +51,7 @@ data class Account(
 ) : LedgerRecord
 
 @Serializable
-@Entity(tableName = "categories", foreignKeys = [ForeignKey(entity = Budget::class, parentColumns = ["id"], childColumns = ["budgetId"], onDelete = ForeignKey.CASCADE)], indices = [Index("budgetId")])
+@Entity(tableName = "categories", foreignKeys = [ForeignKey(entity = Budget::class, parentColumns = ["id"], childColumns = ["budgetId"], onDelete = ForeignKey.CASCADE)], indices = [Index("budgetId"), Index(value = ["budgetId", "type", "defaultCategoryKey"], unique = true)])
 data class Category(
     @PrimaryKey override val id: String,
     val budgetId: String,
@@ -63,7 +63,10 @@ data class Category(
     val archived: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     override val updatedAt: Long = createdAt,
-    override val deletedAt: Long? = null
+    override val deletedAt: Long? = null,
+    val defaultCategoryKey: String? = null,
+    val originalLanguage: String? = null,
+    val localizedNames: Map<String, String>? = null
 ) : LedgerRecord
 
 @OptIn(ExperimentalSerializationApi::class)

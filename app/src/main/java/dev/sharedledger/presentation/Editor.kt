@@ -60,7 +60,8 @@ fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry
     if (accounts.none { it.id == accountId } && initial.accountId != null) accountId = initial.accountId
     val account = accounts.find { it.id == accountId }
     var categoryId by rememberSaveable { mutableStateOf(entry?.categoryId ?: prefill?.categoryId?.takeIf { id -> categories.any { it.id == id } } ?: feeAccount?.let {
-        categories.firstOrNull { category -> category.name == "Taxes & Fees" }?.id
+        categories.firstOrNull { it.defaultCategoryKey == "expense_taxes_fees" }?.id
+            ?: categories.firstOrNull { it.name == "Taxes & Fees" }?.id
     }) }
     var dateText by rememberSaveable { mutableStateOf(if (duplicate) LocalDate.now().toString() else entry?.date ?: LocalDate.now().toString()) }
     val date = LocalDate.parse(dateText)
@@ -320,8 +321,7 @@ fun EditorScreen(state: LedgerState, vm: LedgerViewModel, type: EntryType, entry
                     modifier) { destinationId = it; received = "" }
             }
             if (type != EntryType.TRANSFER) {
-                val names = categories.associate { it.id to it.name }
-                Select("Category", categoryId, categories.map { it.id }, { names[it] ?: "Choose category" }, Modifier.fillMaxWidth()) { categoryId = it }
+                CategorySelect("Category", categoryId, categories, Modifier.fillMaxWidth()) { categoryId = it }
             } else if (receivedCurrency != null) {
                 AmountField(stringResource(R.string.editor_received_amount, receivedCurrency), received, { received = it },
                     Modifier.fillMaxWidth(), tag = "transfer-received-amount", enabled = allowed,

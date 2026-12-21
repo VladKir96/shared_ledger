@@ -188,7 +188,13 @@ class PaymentNotifications @Inject constructor(
                                 putString("tap:$token", address.toString())
                                 putStringSet("posted", retained.takeLastEntries())
                             }
-                            post(token, LOCAL_NOTICE, PaymentNotice(address, payment.name, budget.name,
+                            val language = CategoryLanguage.resolve(ContextCompat.getContextForLanguage(context)
+                                .resources.configuration.locales[0].toLanguageTag())
+                            val name = payment.name.ifBlank {
+                                repo.dao.category(payment.categoryId)?.takeIf { it.budgetId == budget.id }
+                                    ?.displayName(language).orEmpty()
+                            }
+                            post(token, LOCAL_NOTICE, PaymentNotice(address, name, budget.name,
                                 payment.amount.decimal(), payment.currency, payment.type, zone, offset, budget.role != Role.VIEWER),
                                 local = true, scheduled = scheduled, now = now)
                         }

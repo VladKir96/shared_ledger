@@ -1,0 +1,22 @@
+<resources>
+    <string name="category_language_en">English</string>
+    <string name="category_language_ru">Русский</string>
+    <string name="category_language_sr">Srpski</string>
+    <string name="category_name_language">Naziv kategorije (%1$s)</string>
+    <string name="category_fallback_name">Ako je polje prazno · %1$s</string>
+    <string name="category_additional_languages">Dodatni jezici</string>
+    <string name="category_additional_count">Dodatni jezici (%1$d/%2$d)</string>
+    <string name="category_restore_names">Vrati podrazumevane nazive</string>
+    <string name="category_restore_names_message">Ukloniti vaše prevode i koristiti podrazumevane nazive?</string>
+    <string name="category_restore">Vrati</string>
+    <string name="category_restore_missing">Vrati nedostajuće kategorije</string>
+    <string name="category_restore_missing_message">Izaberite kategorije za dodavanje. Arhivirane kategorije ostaju u arhivi.</string>
+    <string name="category_catalog_status">Aktivne: %1$d · Arhivirane: %2$d · Nedostaju: %3$d</string>
+    <string name="category_duplicate_title">Sličan naziv kategorije</string>
+    <string name="category_duplicate_message">Druga kategorija ovog tipa ima isti naziv na najmanje jednom jeziku. Sačuvati zasebnu kategoriju?</string>
+    <string name="category_save_anyway">Ipak sačuvaj</string>
+    <string name="category_move_from">Premesti transakcije iz kategorije %1$s</string>
+    <string name="category_import_reuse">Koristi %1$s (%2$s)</string>
+    <string name="category_import_create">Napravi %1$s (%2$s)</string>
+    <string name="category_edit">Uredi kategoriju</string>
+</resources>

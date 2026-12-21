@@ -33,7 +33,7 @@ internal fun TotalSavingsCard(value: TotalSavings, currency: String, loading: Bo
         if (loading) CircularProgressIndicator(Modifier.size(24.dp))
         else AmountText(valuationMoney(value.total, currency, value.approximate), Modifier.testTag("total-savings-amount").semantics(mergeDescendants = true) {},
             style = MaterialTheme.typography.headlineMedium)
-        Select("Display currency", currency, currencyCodes, { it }, Modifier.fillMaxWidth(), onCurrency)
+        Select("Display currency", currency, currencyCodes, { it }, Modifier.fillMaxWidth(), onSelect = onCurrency)
         if (value.missing.isNotEmpty()) Text(stringResource(R.string.savings_missing_rates, value.missing.joinToString(", ")),
             color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         if (value.partialBalance) Text(tr("Partial total · Some account movements are awaiting conversion."),

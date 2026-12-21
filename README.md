@@ -18,7 +18,7 @@ SharedLedger is a native Android expense tracker for personal and shared budgets
 - Schedule recurring transactions and export budgets from **Settings → Import and export**. JSON preserves budget relationships and transfers. The [file format guide](docs/files.md) describes CSV mapping and import limits.
 - Receive shared-budget activity alerts and scheduled payment reminders. Choose who receives each payment reminder and open the payment or its transaction editor from the notification. [Payment reminders](docs/setup-guide.md#configure-upcoming-payment-reminders) · [Firebase and Supabase push setup](docs/setup-guide.md#firebase-push-notification-setup)
 - Check for signed APK updates and open Android’s installer from **Settings → About → App Updates**. [GitHub releases and signing](docs/setup-guide.md#building-and-publishing-sharedledger-releases)
-- Choose English, Russian, or Serbian for core interface labels. Some messages and default category names are in English. Currency amounts and dates follow the device format.
+- Choose English, Russian, or Serbian for core interface labels. Some interface messages are available in English only. Currency amounts and dates follow the device format.
 
 ## Requirements
 
@@ -106,6 +106,14 @@ Look for version `202611210001`. Existing unexpired, unused invitation codes sti
 ## Import into a personal or shared budget
 
 Use **Settings → Import and export** to merge JSON or CSV into a writable budget. The preview shows reused and new accounts and categories, and keeps the destination's existing history. Shared owners and editors can merge; viewers stay read-only. Deploy Supabase migration `202611210002` before syncing cloud imports. Use **Restore backup as local budgets** to recover the original archive structure. [Import and restore guide](docs/files.md)
+
+## Multilingual categories
+
+New personal and shared budgets start with 36 expense and 13 income categories. Their English, Russian, and Serbian Latin names are available offline. Each device displays categories in its own **Settings → Language** selection.
+
+Under **Settings → Categories**, choose **Add category** or edit an existing one. Enter a name in any supported language and open **Additional languages** to add optional translations. Built-in categories support custom names and a **Restore default names** action. Category and transaction search accept translated names regardless of the display language.
+
+Existing budgets keep their category IDs and history. Owners can use **Restore missing default categories** to preview and add selected entries without reopening archived categories. Shared budgets require the [multilingual categories database migration](docs/setup-guide.md#multilingual-categories-for-shared-budgets). See the [category catalog and upgrade behavior](docs/categories.md).
 
 ## Enter a transaction
 

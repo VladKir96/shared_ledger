@@ -1,0 +1,22 @@
+<resources>
+    <string name="category_language_en">English</string>
+    <string name="category_language_ru">Русский</string>
+    <string name="category_language_sr">Srpski</string>
+    <string name="category_name_language">Category name (%1$s)</string>
+    <string name="category_fallback_name">Shown when blank · %1$s</string>
+    <string name="category_additional_languages">Additional languages</string>
+    <string name="category_additional_count">Additional languages (%1$d/%2$d)</string>
+    <string name="category_restore_names">Restore default names</string>
+    <string name="category_restore_names_message">Remove your translations and use the bundled names?</string>
+    <string name="category_restore">Restore</string>
+    <string name="category_restore_missing">Restore missing default categories</string>
+    <string name="category_restore_missing_message">Select the default categories to add. Archived categories stay archived.</string>
+    <string name="category_catalog_status">Active %1$d · Archived %2$d · Missing %3$d</string>
+    <string name="category_duplicate_title">Similar category name</string>
+    <string name="category_duplicate_message">Another category of this type uses the same name in at least one language. Save a separate category?</string>
+    <string name="category_save_anyway">Save anyway</string>
+    <string name="category_move_from">Move transactions from %1$s</string>
+    <string name="category_import_reuse">Reuse %1$s (%2$s)</string>
+    <string name="category_import_create">Create %1$s (%2$s)</string>
+    <string name="category_edit">Edit category</string>
+</resources>

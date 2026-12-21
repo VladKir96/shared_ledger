@@ -230,7 +230,7 @@ class SyncEngine internal constructor(
                     put("kind", change.kind)
                     put("id", change.recordId)
                     put("operation", change.operationId)
-                    put("body", ledgerJson.parseToJsonElement(change.body))
+                    put("body", change.pushPayload(requireNotNull(change.payload())))
                 })
             })
         }).jsonArray
@@ -256,14 +256,21 @@ class SyncEngine internal constructor(
         if (record?.isWinningTombstone() == true) {
             saveRemote(session, budget.role, record)
             dao.removePending(sent.kind, sent.recordId)
+        } else if (response == "ok" && sent.hasCategoryLocaleData() && remote?.containsKey("localizedNames") != true) {
+            // Older servers acknowledge the original fields but do not store translations.
+            dao.put(RemoteVersion(sent.kind, sent.recordId, sent.budgetId, version))
+            dao.put(current.copy(baseVersion = version, operationId = id(), failure = SyncFailure.CATEGORY_SERVER_UPGRADE.name))
         } else if (response == "ok") {
             dao.put(RemoteVersion(sent.kind, sent.recordId, sent.budgetId, version))
             if (current.operationId == sent.operationId) {
                 if (record != null) saveRemote(session, budget.role, record)
                 dao.removePending(sent.kind, sent.recordId)
-            } else if (record == null || !rebaseShoppingOrder(session, budget.role, current, record, sent.payload())) {
+            } else if (record == null || (!rebaseCategory(session, budget.role, current, record, sent.payload()) &&
+                    !rebaseShoppingOrder(session, budget.role, current, record, sent.payload()))) {
                 dao.put(current.copy(baseVersion = version, remoteVersion = null, remoteBody = null))
             }
+        } else if (record != null && rebaseCategory(session, budget.role, current, record)) {
+            return@withTransaction
         } else if (current.deletesShopping() && budget.role != Role.VIEWER) {
             dao.put(RemoteVersion(sent.kind, sent.recordId, sent.budgetId, version))
             dao.put(current.copy(baseVersion = version, remoteVersion = null, remoteBody = null, failure = null))
@@ -332,7 +339,18 @@ class SyncEngine internal constructor(
                         }
                     }
                 }
-                for (remote in snapshot.records + planning.orEmpty() + snapshot.adjustments) {
+                val localCategories = dao.categories(key.id)
+                val legacyKeys = identifyLegacyDefaults(snapshot.records.filter { it.kind == "category" }
+                    .map { ledgerJson.decodeFromJsonElement<Category>(it.body) })
+                    .associate { it.id to it.defaultCategoryKey }
+                val claimedKeys = localCategories.mapNotNull { row -> row.defaultCategoryKey?.let { it to row.id } }.toMap()
+                for (raw in snapshot.records + planning.orEmpty() + snapshot.adjustments) {
+                    val inferred = if (raw.kind == "category" && raw.body.string("defaultCategoryKey") == null) {
+                        val id = raw.body.string("id")
+                        legacyKeys[id]?.takeIf { claimedKeys[it] == null || claimedKeys[it] == id }
+                    } else null
+                    val remote = if (inferred == null) raw else raw.copy(body = JsonObject(raw.body +
+                        ("defaultCategoryKey" to JsonPrimitive(inferred))))
                     val recordId = remote.body.string("id") ?: error("Missing id")
                     val local = dao.pending(remote.kind, recordId)?.takeIf { it.principal == null || it.principal == session.userId }
                     if (local == null) saveRemote(session, role, remote)
@@ -354,6 +372,7 @@ class SyncEngine internal constructor(
                             dao.put(local.copy(remoteVersion = remote.version, remoteBody = remote.body.toString(), failure = null))
                         }
                     } else if (local.baseVersion != remote.version) {
+                        if (rebaseCategory(session, role, local, remote)) continue
                         if (remote.kind == "entry" && local.baseVersion == 0L &&
                             remote.body.string("ruleId") != null &&
                             remote.body.string("deletedAt") == null ||
@@ -404,13 +423,32 @@ class SyncEngine internal constructor(
         return true
     }
 
+    private suspend fun rebaseCategory(session: Session, role: Role, local: PendingChange, remote: RemoteRecord,
+                                       sent: JsonObject? = null): Boolean {
+        if (role != Role.OWNER || remote.kind != "category") return false
+        val result = local.rebaseCategory(remote.body, remote.version, sent) ?: return false
+        saveRemote(session, role, remote)
+        if (result.pending == null) {
+            dao.removePending(local.kind, local.recordId)
+        } else {
+            dao.put(result.category)
+            dao.put(result.pending)
+            requestSync()
+        }
+        return true
+    }
+
     private suspend fun saveRemote(session: Session, role: Role, remote: RemoteRecord) {
         val recordId = remote.body.string("id") ?: error("Missing id")
         val budgetId = remote.body.string("budgetId") ?: recordId
         when (remote.kind) {
             "budget" -> dao.put(ledgerJson.decodeFromJsonElement<Budget>(remote.body).copy(principal = session.userId, role = role))
             "account" -> dao.put(ledgerJson.decodeFromJsonElement<Account>(remote.body))
-            "category" -> dao.put(ledgerJson.decodeFromJsonElement<Category>(remote.body))
+            "category" -> {
+                val row = ledgerJson.decodeFromJsonElement<Category>(remote.body)
+                val previous = dao.category(row.id)
+                dao.put(row.withLegacyNames(previous?.takeIf { it.budgetId == row.budgetId && it.type == row.type }))
+            }
             "entry" -> dao.put(ledgerJson.decodeFromJsonElement<Entry>(remote.body))
             "rule" -> dao.put(ledgerJson.decodeFromJsonElement<Rule>(remote.body))
             "adjustment" -> dao.put(ledgerJson.decodeFromJsonElement<BalanceAdjustment>(remote.body))

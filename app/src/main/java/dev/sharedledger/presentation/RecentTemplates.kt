@@ -66,7 +66,7 @@ private fun TemplateChoice(ledger: Ledger, item: Template, defaultCurrency: Stri
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         CategoryMark(category?.icon ?: "more", category?.color ?: 0xFF719681)
         Column(Modifier.weight(1f, fill = false)) {
-            Text(item.name.ifBlank { suggestedTemplateName(item.note, category?.name, tr("Transaction template")) },
+            Text(item.name.ifBlank { suggestedTemplateName(item.note, category?.localizedName(), tr("Transaction template")) },
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
             item.amount?.let { AmountText(money(it.decimal(), item.currencyOr(defaultCurrency)), style = MaterialTheme.typography.labelSmall) }
         }

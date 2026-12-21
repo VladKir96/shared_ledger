@@ -202,7 +202,7 @@ fun LedgerApp(vm: LedgerViewModel, link: android.net.Uri? = null, clearLink: () 
         if (source != null) {
             val templateId = remember(source.id) { id() }
             TemplateEditor(state, vm, templateId, Template(
-                suggestedTemplateName(source.note, state.ledger.categories.find { it.id == source.categoryId }?.name, tr("Transaction template")), source.type,
+                suggestedTemplateName(source.note, state.ledger.categories.find { it.id == source.categoryId }?.localizedName(), tr("Transaction template")), source.type,
                 source.categoryId.orEmpty(), source.accountId, source.currency, source.amount, source.note
             )) { templateEntry = null }
         }

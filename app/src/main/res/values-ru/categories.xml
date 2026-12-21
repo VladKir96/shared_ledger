@@ -1,0 +1,22 @@
+<resources>
+    <string name="category_language_en">English</string>
+    <string name="category_language_ru">Русский</string>
+    <string name="category_language_sr">Srpski</string>
+    <string name="category_name_language">Название категории (%1$s)</string>
+    <string name="category_fallback_name">Если поле пустое · %1$s</string>
+    <string name="category_additional_languages">Дополнительные языки</string>
+    <string name="category_additional_count">Дополнительные языки (%1$d/%2$d)</string>
+    <string name="category_restore_names">Восстановить стандартные названия</string>
+    <string name="category_restore_names_message">Удалить ваши переводы и использовать стандартные названия?</string>
+    <string name="category_restore">Восстановить</string>
+    <string name="category_restore_missing">Восстановить отсутствующие категории</string>
+    <string name="category_restore_missing_message">Выберите категории для добавления. Архивные категории останутся в архиве.</string>
+    <string name="category_catalog_status">Активные: %1$d · В архиве: %2$d · Отсутствуют: %3$d</string>
+    <string name="category_duplicate_title">Похожее название категории</string>
+    <string name="category_duplicate_message">У другой категории этого типа совпадает название хотя бы на одном языке. Сохранить отдельную категорию?</string>
+    <string name="category_save_anyway">Всё равно сохранить</string>
+    <string name="category_move_from">Перенос операций из категории %1$s</string>
+    <string name="category_import_reuse">Использовать %1$s (%2$s)</string>
+    <string name="category_import_create">Создать %1$s (%2$s)</string>
+    <string name="category_edit">Изменить категорию</string>
+</resources>

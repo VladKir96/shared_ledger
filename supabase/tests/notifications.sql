@@ -44,7 +44,7 @@ begin
   perform public.ledger_apply('account',shared,account,0,gen_random_uuid(),'{"name":"Card","type":"CASH","opening":"0","icon":"wallet","color":1,"order":0,"archived":false,"currency":"RSD"}');
   perform public.ledger_apply('account',shared,cash,0,gen_random_uuid(),'{"name":"Cash","type":"CASH","opening":"0","icon":"wallet","color":1,"order":0,"archived":false,"currency":"RSD"}');
   perform public.ledger_apply('category',shared,expense_category,0,gen_random_uuid(),'{"name":"Groceries","type":"EXPENSE","icon":"basket","color":1,"order":0,"archived":false}');
-  perform public.ledger_apply('category',shared,income_category,0,gen_random_uuid(),'{"name":"Salary","type":"INCOME","icon":"wallet","color":1,"order":0,"archived":false}');
+  perform public.ledger_apply('category',shared,income_category,0,gen_random_uuid(),'{"name":"Salary","type":"INCOME","icon":"wallet","color":1,"order":0,"archived":false,"defaultCategoryKey":"income_salary","localizedNames":{"ru":"Оклад"}}');
   insert into public.budget_memberships(budget_id,user_id,role)
     values(shared,recipient,'EDITOR'), (shared,removed,'VIEWER'), (personal,recipient,'EDITOR');
 
@@ -98,6 +98,9 @@ begin
   details := public.ledger_push_details(event_id,device);
   if details->>'kind' is distinct from 'income' or details->>'amount' is distinct from '50000'
     or details->>'currency' is distinct from 'RSD' or details ? 'note'
+    or details->>'category_id' is distinct from income_category::text
+    or details->>'category_default_key' is distinct from 'income_salary'
+    or details->'category_localized_names'->>'ru' is distinct from 'Оклад'
     or details->>'lock_screen_details' is distinct from 'false' then raise exception 'Wrong notification details'; end if;
   perform public.ledger_push_settings(null,'show_amounts',false);
   if public.ledger_push_details(event_id,device)->>'amount' is not null then raise exception 'Amount leaked after opt-out'; end if;

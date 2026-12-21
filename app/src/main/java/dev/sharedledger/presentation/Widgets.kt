@@ -47,14 +47,17 @@ fun Period.title(): String = when (mode) {
 }
 
 @Composable
-fun <T> Select(label: String, current: T, options: List<T>, describe: (T) -> String, modifier: Modifier = Modifier, onSelect: (T) -> Unit) {
+fun <T> Select(label: String, current: T, options: List<T>, describe: (T) -> String, modifier: Modifier = Modifier,
+               searchTerms: ((T) -> Collection<String>)? = null, translateValue: (T) -> Boolean = { true },
+               onSelect: (T) -> Unit) {
     var show by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    fun describeValue(value: T) = describe(value).let { if (translateValue(value)) translated(context, it) else it }
     OutlinedButton(onClick = { show = true }, modifier = modifier, shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp), enabled = options.isNotEmpty()) {
         Column(Modifier.weight(1f)) {
             ResponsiveTitle(tr(label), style = MaterialTheme.typography.labelSmall)
-            val selection = tr(describe(current))
-            if (current is Enum<*>) ResponsiveTitle(selection, style = MaterialTheme.typography.labelLarge)
+            val selection = describeValue(current)
+            if (current is Enum<*> || searchTerms != null) ResponsiveTitle(selection, style = MaterialTheme.typography.labelLarge)
             else Text(selection, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Icon(Icons.Outlined.ExpandMore, null, Modifier.size(18.dp))
@@ -63,11 +66,15 @@ fun <T> Select(label: String, current: T, options: List<T>, describe: (T) -> Str
         var query by remember { mutableStateOf("") }
         Panel(Modifier.fillMaxWidth().heightIn(max = 524.dp)) {
             Text(tr(label), style = MaterialTheme.typography.titleLarge)
-            if (options.size > 10) Field(tr("Search"), query, { query = it })
+            if (options.size > 10 || searchTerms != null) Field(tr("Search"), query, { query = it })
             LazyColumn(Modifier.weight(1f, fill = false)) {
-                items(options.filter { translated(context, describe(it)).contains(query, true) }) { option ->
+                val term = query.categoryNameKey()
+                items(options.filter { option ->
+                    describeValue(option).categoryNameKey().contains(term) ||
+                        searchTerms?.invoke(option)?.any { it.categoryNameKey().contains(term) } == true
+                }) { option ->
                     ListItem(
-                        headlineContent = { Text(tr(describe(option))) },
+                        headlineContent = { Text(describeValue(option)) },
                         trailingContent = { if (option == current) Icon(Icons.Outlined.Check, "Selected") },
                         modifier = Modifier.clickable { onSelect(option); show = false }
                     )
@@ -154,7 +161,7 @@ fun EntryRow(entry: Entry, ledger: Ledger, budgetCurrency: String = entry.budget
     val date = LocalDate.parse(entry.date).shortDate()
     val pending = if (!isTransfer && entry.accountAmount == null && amounts.primary != null)
         tr("Account conversion pending") else null
-    val name = category?.name ?: tr(when {
+    val name = category?.localizedName() ?: tr(when {
         isAdjustment -> "Balance adjustment"
         isTransfer -> "Transfer"
         else -> "Uncategorized"

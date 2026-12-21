@@ -19,6 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.sharedledger.data.*
+import dev.sharedledger.R
+import androidx.compose.ui.res.stringResource
 import dev.sharedledger.domain.*
 import dev.sharedledger.sync.Background
 import kotlinx.coroutines.CancellationException
@@ -79,7 +81,7 @@ private fun RecurringSettings(state: LedgerState, vm: LedgerViewModel) {
             val due = rule.nextDate()
             val category = state.ledger.categories.find { it.id == rule.categoryId }
             Panel(Modifier.fillMaxWidth()) {
-                Text(rule.note.ifBlank { category?.name ?: rule.type.label() }, style = MaterialTheme.typography.titleMedium)
+                Text(rule.note.ifBlank { category?.localizedName() ?: rule.type.label() }, style = MaterialTheme.typography.titleMedium)
                 RecurringAmount(rule, state.ledger.accounts.find { it.id == rule.accountId }, budget.currency, state.ledger.entries, vm)
                 Text(rule.frequency.label(), style = MaterialTheme.typography.bodySmall)
                 Text(when {
@@ -107,7 +109,6 @@ private fun RecurringSettings(state: LedgerState, vm: LedgerViewModel) {
         val accountNames = accounts.associate { it.id to it.name }
         var type by remember { mutableStateOf(rule.type) }
         val categories = state.ledger.categories.filter { it.type == type && (!it.archived || it.id == rule.categoryId) }
-        val categoryNames = categories.associate { it.id to it.name }
         var account by remember { mutableStateOf(rule.accountId.ifBlank { accounts.firstOrNull()?.id.orEmpty() }) }
         var category by remember { mutableStateOf(rule.categoryId) }
         var amount by remember { mutableStateOf(rule.amount) }
@@ -123,7 +124,7 @@ private fun RecurringSettings(state: LedgerState, vm: LedgerViewModel) {
         var payer by remember { mutableStateOf(rule.payer ?: vm.repository.principal.value.takeIf { budget.principal != null }) }
         val recurringAmount = parseCurrencyInput(amount)
         EditDialog(if (isNew) "Add recurring transaction" else "Edit recurring transaction", { editor = null },
-            recurringAmount?.signum() == 1 && category in categoryNames && account in accountNames && interval.toIntOrNull() in 1..366 &&
+            recurringAmount?.signum() == 1 && categories.any { it.id == category } && account in accountNames && interval.toIntOrNull() in 1..366 &&
                 (end == null || end!! >= start), {
                 if (remind && Build.VERSION.SDK_INT >= 33) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 vm.execute("Rule saved", { editor = null }) {
@@ -138,7 +139,7 @@ private fun RecurringSettings(state: LedgerState, vm: LedgerViewModel) {
                 account = it
                 currency = accounts.first { wallet -> wallet.id == it }.currency
             }
-            Select("Category", category, categoryNames.keys.toList(), { categoryNames[it] ?: "Choose category" }, Modifier.fillMaxWidth()) { category = it }
+            CategorySelect("Category", category, categories, Modifier.fillMaxWidth()) { if (it != null) category = it }
             MonetaryTextField(tr("Amount"), amount, { amount = it }, Modifier.fillMaxWidth())
             Select("Currency", currency, currencyCodes, { it }, Modifier.fillMaxWidth()) { currency = it }
             if (rule.nextIndex == 0L) {
@@ -175,6 +176,7 @@ private fun enqueueRecurring(context: android.content.Context) {
 private fun PortabilitySettings(state: LedgerState, vm: LedgerViewModel) {
     val context = LocalContext.current
     val resolver = context.contentResolver
+    val appLanguage = categoryLanguage()
     var csv by rememberSaveable { mutableStateOf(false) }
     var limitRange by rememberSaveable { mutableStateOf(false) }
     var scope by rememberSaveable { mutableStateOf<String?>(state.budget?.id) }
@@ -195,7 +197,7 @@ private fun PortabilitySettings(state: LedgerState, vm: LedgerViewModel) {
         val plan = exportPlan
         if (uri != null && plan != null) vm.execute("CSV exported") {
             val archive = vm.portability.export(plan.first, plan.second)
-            resolver.openOutputStream(uri, "wt")?.bufferedWriter(Charsets.UTF_8)?.use { it.write(vm.portability.encode(archive, true)) }
+            resolver.openOutputStream(uri, "wt")?.bufferedWriter(Charsets.UTF_8)?.use { it.write(vm.portability.encode(archive, true, appLanguage.tag)) }
                 ?: throw IllegalArgumentException("Choose a writable destination.")
         }
     }
@@ -397,14 +399,19 @@ private fun ImportSummary(review: ImportReview, completed: Boolean) {
         Text(warning, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     }
     if (review.warnings.size > 4) TextButton({ expanded = !expanded }) { Text(if (expanded) "Show fewer details" else "Show all details") }
-    if (!completed && (review.accounts.isNotEmpty() || review.categories.isNotEmpty())) {
+    if (!completed && (review.accounts.isNotEmpty() || review.categoryPreview.isNotEmpty())) {
         var showMappings by remember(review) { mutableStateOf(false) }
         TextButton({ showMappings = !showMappings }) { Text(if (showMappings) "Hide mappings" else "Review account and category mappings") }
         if (showMappings) {
             Text("Accounts", style = MaterialTheme.typography.labelLarge)
             Text(review.accounts.joinToString("\n"), style = MaterialTheme.typography.bodySmall)
             Text("Categories", style = MaterialTheme.typography.labelLarge)
-            Text(review.categories.joinToString("\n"), style = MaterialTheme.typography.bodySmall)
+            val language = categoryLanguage()
+            val categoryRows = review.categoryPreview.map { (reuse, category) ->
+                stringResource(if (reuse) R.string.category_import_reuse else R.string.category_import_create,
+                    category.displayName(language), tr(category.type.label()))
+            }
+            Text(categoryRows.joinToString("\n"), style = MaterialTheme.typography.bodySmall)
         }
     }
 }

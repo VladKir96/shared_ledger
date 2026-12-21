@@ -21,7 +21,8 @@ data class BudgetArchive(
 data class CsvTable(val headers: List<String>, val rows: List<List<String>>)
 data class CsvMapping(val date: String, val amount: String, val type: String?, val currency: String?, val category: String?,
                       val account: String?, val note: String?, val id: String?)
-data class ImportPreview(val archive: Archive, val errors: List<String> = emptyList(), val rejectedRows: Int = errors.size) {
+data class ImportPreview(val archive: Archive, val errors: List<String> = emptyList(), val rejectedRows: Int = errors.size, internal val fromCsv: Boolean = false,
+                         internal val csvExplicitKeys: Set<String> = emptySet()) {
     val count get() = archive.budgets.sumOf { it.entries.size + it.adjustments.size }
 }
 
@@ -56,7 +57,8 @@ class Portability @Inject constructor(private val repo: LedgerRepository) {
         Archive(budgets = budgets, rates = rates.toList())
     }
 
-    fun encode(value: Archive, csv: Boolean): String = if (csv) encodeCsv(value) else ledgerJson.encodeToString(Archive.serializer(), value)
+    fun encode(value: Archive, csv: Boolean, languageTag: String = "en"): String =
+        if (csv) encodeCsv(value, CategoryLanguage.resolve(languageTag)) else ledgerJson.encodeToString(Archive.serializer(), value)
 
     fun decodeJson(text: String): ImportPreview {
         val archive = try { ledgerJson.decodeFromString<Archive>(text) } catch (_: Exception) {
@@ -82,8 +84,9 @@ class Portability @Inject constructor(private val repo: LedgerRepository) {
             require(LocalDate.parse(rate.date) <= LocalDate.parse(rate.requestedDate) && rate.source.length in 1..120)
         }
         val named = archive.budgets.map { records ->
-            val categories = records.categories.associate { it.id to it.name }
-            records.copy(planning = records.planning.map { record ->
+            val catalog = identifyLegacyDefaults(records.categories)
+            val categories = catalog.associate { it.id to it.displayName(CategoryLanguage.EN) }
+            records.copy(categories = catalog, planning = records.planning.map { record ->
                 if (record.kind != PlanKind.TEMPLATE) record else {
                     val template = record.read<Template>()
                     if (template.name.isNotBlank()) record else record.copy(payload = ledgerJson.encodeToString(
@@ -107,9 +110,17 @@ class Portability @Inject constructor(private val repo: LedgerRepository) {
             it.id.requireId(); it.name.cleanName(); it.currency.validCurrency()
             require(it.budgetId == budget.id && parseMoney(it.opening) != null)
         }
+        val defaultKeys = hashSetOf<Pair<EntryType, String>>()
         value.categories.forEach {
             it.id.requireId(); it.name.cleanName()
             require(it.budgetId == budget.id && it.type.isCashFlow)
+            normalizedCategoryNames(it.localizedNames)
+            require(it.originalLanguage == null || CategoryLanguage.entries.any { language -> language.tag == it.originalLanguage })
+            it.defaultCategoryKey?.let { key ->
+                require(it.defaultDefinition() != null && defaultKeys.add(it.type to key)) {
+                    "The archive contains an invalid or repeated default category key."
+                }
+            }
         }
         value.members.forEach {
             it.userId.requireId(); it.name.cleanName()
@@ -188,7 +199,12 @@ class Portability @Inject constructor(private val repo: LedgerRepository) {
             activate = budget.id
             fun remap(recordId: String) = recordId
             val accountMap = value.accounts.associate { it.id to remap(it.id) }
-            val categoryMap = value.categories.associate { it.id to remap(it.id) }
+            val storedCategories = dao.categories(budget.id)
+            val storedDefaults = storedCategories.filter { it.defaultCategoryKey != null }.associateBy { it.type to it.defaultCategoryKey }
+            val categoryMap = value.categories.associate { category ->
+                val sameId = storedCategories.any { it.id == category.id }
+                category.id to (storedDefaults[category.type to category.defaultCategoryKey]?.id?.takeUnless { sameId } ?: remap(category.id))
+            }
             val ruleMap = value.rules.associate { it.id to remap(it.id) }
             val existingAccounts = dao.accounts(budget.id).associateBy { it.id }
             val existingCategories = dao.categories(budget.id).associateBy { it.id }
@@ -277,12 +293,15 @@ class Portability @Inject constructor(private val repo: LedgerRepository) {
     fun decodeCsv(table: CsvTable, mapping: CsvMapping, name: String, currency: String): ImportPreview {
         val budget = Budget(named("csv-budget:${name.trim()}:$currency"), name.cleanName(), currency.validCurrency())
         val accounts = linkedMapOf<Pair<String, String>, Account>()
-        val categories = linkedMapOf<Pair<String, EntryType>, Category>()
+        val categories = linkedMapOf<String, Category>()
+        val explicitKeys = mutableSetOf<String>()
         val entries = linkedMapOf<String, Entry>()
         val errors = mutableListOf<String>()
         var rejected = 0
         val occurrences = mutableMapOf<String, Int>()
         val headerIndex = table.headers.withIndex().associate { it.value to it.index }
+        val categoryIdColumn = table.headers.firstOrNull { it.equals("category_id", true) }
+        val defaultKeyColumn = table.headers.firstOrNull { it.equals("default_category_key", true) }
         table.rows.forEachIndexed { index, row ->
             fun get(column: String?): String = headerIndex[column]?.let { row.getOrNull(it) }?.trim().orEmpty()
             try {
@@ -300,10 +319,24 @@ class Portability @Inject constructor(private val repo: LedgerRepository) {
                 val note = get(mapping.note)
                 require(note.length <= 2000) { "Note is too long." }
                 val account = accounts.getOrPut(wallet to code) { Account(named("${budget.id}:$wallet:$code"), budget.id, wallet, code) }
-                val category = categories.getOrPut(label to type) { Category(named("${budget.id}:$label:$type"), budget.id, label, type, "more", categoryColors.first()) }
+                val categoryId = get(categoryIdColumn).takeIf(String::isNotEmpty)
+                val key = get(defaultKeyColumn).takeIf(String::isNotEmpty)
+                categoryId?.requireId()
+                val definition = if (key != null) {
+                    requireNotNull(defaultCategoriesByKey[key]?.takeIf { it.type == type }) { "Invalid default category key." }
+                } else if (categoryId == null) defaultCategoryNamed(label, type) else null
+                val identity = categoryId ?: definition?.key ?: "$type:${label.categoryNameKey()}"
+                val category = categories.getOrPut(identity) {
+                    if (definition != null) definition.create(budget.id).let { it.copy(id = categoryId ?: it.id) }
+                    else Category(categoryId ?: named("${budget.id}:$label:$type"), budget.id, label, type, "more", categoryColors.first())
+                }
+                require(category.type == type && (key == null || category.defaultCategoryKey == key)) {
+                    "A category ID has inconsistent type or default key."
+                }
+                if (key != null) explicitKeys += category.id
                 val supplied = get(mapping.id)
                 val identifier = if (supplied.isNotEmpty()) named("${budget.id}:csv-id:$supplied") else {
-                    val key = "${budget.id}:csv-row:${listOf(day, amount.storage(), code, type, wallet, label, note).joinToString("\u001f")}"
+                    val key = "${budget.id}:csv-row:${listOf(day, amount.storage(), code, type, wallet, categoryId ?: label, note).joinToString("\u001f")}"
                     val occurrence = occurrences.merge(key, 1, Int::plus) ?: 1
                     named(if (occurrence == 1) key else "$key:occurrence:$occurrence")
                 }
@@ -320,18 +353,18 @@ class Portability @Inject constructor(private val repo: LedgerRepository) {
             }
         }
         return ImportPreview(Archive(budgets = listOf(BudgetArchive(budget, accounts.values.toList(), categories.values.toList(),
-            entries.values.toList(), emptyList()))), errors, rejected)
+            entries.values.toList(), emptyList()))), errors, rejected, fromCsv = true, csvExplicitKeys = explicitKeys)
     }
 
-    private fun encodeCsv(value: Archive): String = buildString {
-        appendLine("id,budget,date,type,amount,currency,account,category,note,budget_currency,budget_amount,budget_rate,budget_rate_date,budget_rate_source,destination,destination_amount")
+    private fun encodeCsv(value: Archive, language: CategoryLanguage): String = buildString {
+        appendLine("id,budget,date,type,amount,currency,account,category,note,budget_currency,budget_amount,budget_rate,budget_rate_date,budget_rate_source,destination,destination_amount,category_id,default_category_key")
         value.budgets.forEach { scoped ->
             val accounts = scoped.accounts.associateBy { it.id }
             val categories = scoped.categories.associateBy { it.id }
             scoped.entries.forEach { e ->
                 appendLine(listOf(e.id, scoped.budget.name, e.date, e.type.name, e.amount, e.currency,
-                    accounts[e.accountId]?.name, categories[e.categoryId]?.name, e.note, e.budgetCurrency, e.budgetAmount,
-                    e.budgetRate, e.budgetRateDate, e.budgetRateSource, accounts[e.destinationId]?.name, e.destinationAmount)
+                    accounts[e.accountId]?.name, categories[e.categoryId]?.displayName(language), e.note, e.budgetCurrency, e.budgetAmount,
+                    e.budgetRate, e.budgetRateDate, e.budgetRateSource, accounts[e.destinationId]?.name, e.destinationAmount, e.categoryId, categories[e.categoryId]?.defaultCategoryKey)
                     .joinToString(",") { field -> "\"" + field.orEmpty().replace("\"", "\"\"") + "\"" })
             }
         }

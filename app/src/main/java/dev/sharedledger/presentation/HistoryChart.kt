@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.sharedledger.domain.*
+import dev.sharedledger.data.categoryNameKey
 import java.math.BigDecimal
 import java.math.MathContext
 import java.math.RoundingMode
@@ -40,7 +41,8 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
-internal fun HistorySeriesPicker(label: String, options: Map<String, String>, selected: Set<String>, onSelect: (Set<String>) -> Unit) {
+internal fun HistorySeriesPicker(label: String, options: Map<String, String>, selected: Set<String>,
+                                 searchTerms: Map<String, Set<String>>? = null, onSelect: (Set<String>) -> Unit) {
     var show by remember { mutableStateOf(false) }
     OutlinedButton({ show = true }, Modifier.fillMaxWidth().testTag("history-picker-${label.lowercase(Locale.ROOT)}"),
         enabled = options.isNotEmpty(), shape = RoundedCornerShape(12.dp)) {
@@ -55,13 +57,22 @@ internal fun HistorySeriesPicker(label: String, options: Map<String, String>, se
         var checked by remember { mutableStateOf(selected) }
         AlertDialog(onDismissRequest = { show = false }, title = { Text(tr(label)) },
             text = {
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
-                    items(options.entries.toList(), key = { it.key }) { (id, name) ->
-                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(id in checked, role = Role.Checkbox) {
-                            checked = if (it) checked + id else checked - id
-                        }, verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(id in checked, onCheckedChange = null, modifier = Modifier.padding(horizontal = 8.dp))
-                            Text(name, Modifier.padding(end = 8.dp))
+                Column(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                    var query by remember { mutableStateOf("") }
+                    if (searchTerms != null) Field(tr("Search"), query, { query = it })
+                    val term = query.categoryNameKey()
+                    val matches = options.entries.filter { (id, name) ->
+                        name.categoryNameKey().contains(term) ||
+                            searchTerms?.get(id)?.any { it.categoryNameKey().contains(term) } == true
+                    }
+                    LazyColumn(Modifier.weight(1f, fill = false)) {
+                        items(matches, key = { it.key }) { (id, name) ->
+                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(id in checked, role = Role.Checkbox) {
+                                checked = if (it) checked + id else checked - id
+                            }, verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(id in checked, onCheckedChange = null, modifier = Modifier.padding(horizontal = 8.dp))
+                                Text(name, Modifier.padding(end = 8.dp))
+                            }
                         }
                     }
                 }

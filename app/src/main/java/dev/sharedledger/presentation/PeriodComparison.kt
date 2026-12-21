@@ -14,6 +14,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.sharedledger.data.Category
 import dev.sharedledger.data.categoryColors
+import dev.sharedledger.data.searchNames
 import dev.sharedledger.domain.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -46,7 +47,9 @@ internal fun PeriodComparisonPanel(state: LedgerState, insideSection: Boolean = 
     val automatic = automaticComparison(state.period, today, full)
     val active = if (!custom) automatic else ranges
     val entries = state.ledger.entries
-    val names = remember(state.ledger.categories) { state.ledger.categories.associate { it.id to it.name } }
+    val names = remember(state.ledger.categories) {
+        state.ledger.categories.associate { it.id to it.searchNames().joinToString("\n") }
+    }
     val currency = budget.currency
     val filters = state.filters
     val comparison by produceState<Pair<List<DateSpan>, ExpenseComparison>?>(null, active, entries, filters, names, currency) {
@@ -154,8 +157,9 @@ private fun TotalComparisonBars(totals: List<DirectionTotal>, labels: List<Strin
 private fun ComparisonCategoryList(data: ExpenseComparison, categories: List<Category>, base: Int, sort: ComparisonSort,
                                    currency: String, labels: List<String>, colors: List<Long>) {
     val categoriesById = categories.associateBy(Category::id)
+    val labelsById = categoryLabels(categories)
     val missing = tr("Uncategorized")
-    fun name(id: String?) = categoriesById[id]?.name ?: missing
+    fun name(id: String?) = labelsById[id] ?: missing
     val rows = data.categories.entries.sortedWith { a, b ->
         fun measure(row: Map.Entry<String?, List<DirectionTotal>>): BigDecimal? {
             val current = row.value.first()

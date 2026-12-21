@@ -98,7 +98,7 @@ private fun LimitsScreen(state: LedgerState, vm: LedgerViewModel, onLimit: (Stri
             Panel {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CategoryMark(category?.icon ?: "more", category?.color ?: budget.color)
-                    Text(category?.name ?: tr("Category"), style = MaterialTheme.typography.titleLarge)
+                    Text(category?.localizedName() ?: tr("Category"), style = MaterialTheme.typography.titleLarge)
                 }
                 Text("${requireNotNull(use.window.from).shortDate()} – ${requireNotNull(use.window.to).shortDate()}")
                 FinancialLine("${valuationMoney(use.total.amount, limit.currency, use.total.approximate)} / ${money(use.cap, limit.currency)}")
@@ -115,7 +115,7 @@ private fun LimitsScreen(state: LedgerState, vm: LedgerViewModel, onLimit: (Stri
         if (allowed && limits.any { it.second.archived || LocalDate.parse(it.second.start) > date }) {
             item { Text(tr("Scheduled and archived limits"), style = MaterialTheme.typography.titleMedium) }
             items(limits.filter { it.second.archived || LocalDate.parse(it.second.start) > date }, key = { it.first.id }) { (record, limit) ->
-                val label = state.ledger.categories.find { it.id == limit.categoryId }?.name ?: tr("Category")
+                val label = state.ledger.categories.find { it.id == limit.categoryId }?.localizedName() ?: tr("Category")
                 TextButton({ editor = record.id to limit }) { Text("$label · ${LocalDate.parse(limit.start).shortDate()}") }
             }
         }
@@ -126,7 +126,7 @@ private fun LimitsScreen(state: LedgerState, vm: LedgerViewModel, onLimit: (Stri
 @Composable
 private fun LimitEditor(state: LedgerState, vm: LedgerViewModel, id: String, existing: SpendingLimit?, dismiss: () -> Unit) {
     val budget = state.budget ?: return
-    val categories = state.ledger.categories.filter { it.type == EntryType.EXPENSE && !it.archived }.associate { it.id to it.name }
+    val categories = state.ledger.categories.filter { it.type == EntryType.EXPENSE && !it.archived }
     var category by remember { mutableStateOf(existing?.categoryId.orEmpty()) }
     var amount by remember { mutableStateOf(existing?.amount.orEmpty()) }
     var period by remember { mutableStateOf(existing?.period ?: LimitPeriod.MONTHLY) }
@@ -136,13 +136,13 @@ private fun LimitEditor(state: LedgerState, vm: LedgerViewModel, id: String, exi
     var archived by remember { mutableStateOf(existing?.archived ?: false) }
     var future by remember { mutableStateOf(false) }
     var thresholds by remember { mutableStateOf(existing?.thresholds.orEmpty()) }
-    EditDialog("Spending limit", dismiss, category in categories && parseCurrencyInput(amount)?.signum() == 1 &&
+    EditDialog("Spending limit", dismiss, categories.any { it.id == category } && parseCurrencyInput(amount)?.signum() == 1 &&
         (end?.let { it >= start } ?: (period != LimitPeriod.CUSTOM)), {
         val item = SpendingLimit(category, amount, budget.currency, period, start.toString(),
             end?.toString(), repeats && period != LimitPeriod.CUSTOM, thresholds, archived)
         vm.execute(finished = dismiss) { vm.planning.saveLimit(budget.id, id, item, future) }
     }) {
-        PlanSelect("Category", category, categories) { category = it.orEmpty() }
+        CategorySelect("Category", category, categories, Modifier.fillMaxWidth()) { category = it.orEmpty() }
         MonetaryTextField(tr("Limit amount") + " · " + budget.currency, amount, { amount = it }, Modifier.fillMaxWidth())
         Select("Period", period, LimitPeriod.entries, { it.label() }, Modifier.fillMaxWidth()) { period = it }
         DateButton("Start", start, Modifier.fillMaxWidth()) { start = it }

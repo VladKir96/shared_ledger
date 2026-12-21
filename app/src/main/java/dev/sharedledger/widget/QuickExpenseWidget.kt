@@ -158,7 +158,7 @@ class QuickExpenseWidgets @Inject constructor(
                 .map { (record, template) ->
                     val category = ledger.categories.find { it.id == template.categoryId }
                     val name = template.name.ifBlank {
-                        suggestedTemplateName(template.note, category?.name, translated(local, "Transaction template"))
+                        suggestedTemplateName(template.note, category?.displayName(CategoryLanguage.resolve(local.resources.configuration.locales[0].toLanguageTag())), translated(local, "Transaction template"))
                     }
                     val amount = template.amount?.takeIf { config.showAmounts }
                         ?.let { money(it.decimal(), config.expenseCurrency(budget.currency, template, budgetPreferences.get(user, budget.id).expense.currency), local.resources.configuration.locales[0]) }

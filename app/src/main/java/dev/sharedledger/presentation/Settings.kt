@@ -17,10 +17,12 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
+import dev.sharedledger.R
 import dev.sharedledger.data.*
 import dev.sharedledger.domain.*
 import java.math.BigDecimal
@@ -315,6 +317,7 @@ private fun Categories(state: LedgerState, vm: LedgerViewModel) {
     var showArchived by rememberSaveable { mutableStateOf(false) }
     var editor by remember { mutableStateOf<Category?>(null) }
     var merge by remember { mutableStateOf<Category?>(null) }
+    var restoreDefaults by rememberSaveable { mutableStateOf(false) }
     val all = state.ledger.categories.filter { it.type == type }
     var ordered by remember(all, showArchived) { mutableStateOf(all.filter { it.archived == showArchived }) }
     val list = rememberLazyListState()
@@ -333,6 +336,9 @@ private fun Categories(state: LedgerState, vm: LedgerViewModel) {
                         Icon(Icons.Outlined.Add, null); Text(tr("Add category"))
                     }
                 }
+                if (canEdit) TextButton({ restoreDefaults = true }) {
+                    Text(stringResource(R.string.category_restore_missing))
+                }
             }
             items(ordered, key = { it.id }) { category ->
                 Surface(shape = RoundedCornerShape(12.dp), color = if (dragged == category.id)
@@ -340,11 +346,12 @@ private fun Categories(state: LedgerState, vm: LedgerViewModel) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CategoryMark(category.icon, category.color)
-                        Text(category.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        val name = category.localizedName()
+                        ResponsiveTitle(name, Modifier.weight(1f), MaterialTheme.typography.bodyMedium)
                         if (canEdit) {
                             var menu by remember { mutableStateOf(false) }
                             Box {
-                                IconButton({ menu = true }) { Icon(Icons.Outlined.MoreVert, "Manage ${category.name}") }
+                                IconButton({ menu = true }) { Icon(Icons.Outlined.MoreVert, "${tr("Edit")} · $name") }
                                 DropdownMenu(menu, { menu = false }) {
                                     DropdownMenuItem({ Text(tr("Edit")) }, { menu = false; editor = category })
                                     DropdownMenuItem({ Text(if (category.archived) "Restore" else "Archive") }, {
@@ -396,27 +403,29 @@ private fun Categories(state: LedgerState, vm: LedgerViewModel) {
             }
         }
     }
-    editor?.let { category ->
-        var name by remember { mutableStateOf(category.name) }
-        var icon by remember { mutableStateOf(category.icon) }
-        var color by remember { mutableLongStateOf(category.color) }
-        EditDialog("Category", { editor = null }, name.isNotBlank(), {
-            vm.execute("Category saved", { editor = null }) {
-                vm.repository.saveCategory(category.copy(name = name, icon = icon, color = color))
+    if (restoreDefaults) {
+        val catalog by produceState<List<Category>?>(null, budget.id) {
+            vm.repository.dao.categoriesFlow(budget.id).collect { value = it }
+        }
+        catalog?.let { rows ->
+            RestoreCategoriesDialog(rows, { restoreDefaults = false }) { keys ->
+                vm.execute(finished = { restoreDefaults = false }) { vm.repository.restoreMissingCategories(budget.id, keys) }
             }
-        }) {
-            Field(tr("Name"), name, { name = it })
-            IconColor(icon, { icon = it }, color, { color = it })
+        }
+    }
+    editor?.let { category ->
+        CategoryEditor(category, state.ledger.categories, { editor = null }) { edited ->
+            vm.execute("Category saved", { editor = null }) { vm.repository.saveCategory(edited, category) }
         }
     }
     merge?.let { source ->
-        var target by remember { mutableStateOf<Category?>(null) }
+        var target by remember { mutableStateOf<String?>(null) }
         var archive by remember { mutableStateOf(true) }
-        EditDialog("Move transactions from ${source.name}", { merge = null }, target != null, {
-            val destination = target ?: return@EditDialog
+        EditDialog(stringResource(R.string.category_move_from, source.localizedName()), { merge = null }, target != null, {
+            val destination = all.find { it.id == target } ?: return@EditDialog
             vm.execute("Transactions moved", { merge = null }) { vm.repository.merge(source, destination, archive) }
         }) {
-            Select("Destination", target, all.filter { it.id != source.id && !it.archived }, { it?.name ?: "Choose category" },
+            CategorySelect("Destination", target, all.filter { it.id != source.id && !it.archived },
                 Modifier.fillMaxWidth()) { target = it }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(archive, { archive = it }); Text("Archive the source category")
@@ -427,7 +436,7 @@ private fun Categories(state: LedgerState, vm: LedgerViewModel) {
 
 @Composable
 fun IconColor(icon: String, onIcon: (String) -> Unit, color: Long, onColor: (Long) -> Unit) {
-    Select("Icon", icon, categoryIcons + listOf("bank", "card"), { it }, Modifier.fillMaxWidth(), onIcon)
+    Select("Icon", icon, categoryIcons + listOf("bank", "card"), { it }, Modifier.fillMaxWidth(), onSelect = onIcon)
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         CategoryMark(icon, color)
         categoryColors.chunked(4).forEach { row ->

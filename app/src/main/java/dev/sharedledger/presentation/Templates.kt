@@ -37,7 +37,7 @@ internal fun TemplateShortcut(state: LedgerState, type: EntryType, onUse: (Strin
             itemsIndexed(items, key = { _, (record) -> record.id }) { _, (record, template) ->
                 TextButton({ open = false; onUse(record.id, template) }, Modifier.fillMaxWidth()) {
                     val name = template.name.ifBlank {
-                        suggestedTemplateName(template.note, state.ledger.categories.find { it.id == template.categoryId }?.name,
+                        suggestedTemplateName(template.note, state.ledger.categories.find { it.id == template.categoryId }?.localizedName(),
                             tr("Transaction template"))
                     }
                     Text(if (template.favorite) "★ $name" else name,
@@ -72,7 +72,7 @@ internal fun TemplatesScreen(state: LedgerState, vm: LedgerViewModel) {
                     val category = state.ledger.categories.find { it.id == template.categoryId }
                     CategoryMark(template.icon ?: category?.icon ?: "more", category?.color ?: budget.color)
                     Spacer(Modifier.width(8.dp))
-                    val displayName = template.name.ifBlank { suggestedTemplateName(template.note, category?.name, tr("Transaction template")) }
+                    val displayName = template.name.ifBlank { suggestedTemplateName(template.note, category?.localizedName(), tr("Transaction template")) }
                     Column(Modifier.weight(1f)) {
                         Text(displayName,
                             style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -130,9 +130,10 @@ internal fun TemplateEditor(
     val budget = state.budget ?: return
     var type by remember { mutableStateOf(existing?.type ?: EntryType.EXPENSE) }
     val fallback = tr("Transaction template")
+    val categoryFallback = state.ledger.categories.find { it.id == existing?.categoryId }?.localizedName()
     var name by remember {
         mutableStateOf(existing?.let {
-            it.name.ifBlank { suggestedTemplateName(it.note, state.ledger.categories.find { c -> c.id == it.categoryId }?.name, fallback) }
+            it.name.ifBlank { suggestedTemplateName(it.note, categoryFallback, fallback) }
         }.orEmpty())
     }
     var account by remember { mutableStateOf(existing?.accountId.orEmpty()) }
@@ -144,9 +145,9 @@ internal fun TemplateEditor(
     var favorite by remember { mutableStateOf(existing?.favorite ?: true) }
     var icon by remember { mutableStateOf(existing?.icon) }
     val accounts = state.ledger.accounts.filter { !it.archived }.associate { it.id to it.name }
-    val categories = state.ledger.categories.filter { !it.archived && it.type == type }.associate { it.id to it.name }
+    val categories = state.ledger.categories.filter { !it.archived && it.type == type }
     val writable = budget.role != Role.VIEWER
-    EditDialog("Transaction template", dismiss, writable && name.trim().length in 1..80 && account in accounts && category in categories &&
+    EditDialog("Transaction template", dismiss, writable && name.trim().length in 1..80 && account in accounts && categories.any { it.id == category } &&
         (amount.isBlank() || parseCurrencyInput(amount)?.signum() == 1), {
         val item = Template(name, type, category, account, currency, amount.takeIf { it.isNotBlank() }, note,
             favorite, existing?.order ?: order, icon)
@@ -157,7 +158,7 @@ internal fun TemplateEditor(
             type = it
             category = ""
         }
-        PlanSelect("Category", category, categories) { category = it.orEmpty() }
+        CategorySelect("Category", category, categories, Modifier.fillMaxWidth()) { category = it.orEmpty() }
         PlanSelect("Account", account, accounts) { account = it.orEmpty() }
         Select("Currency", currency, currencyCodes, { it }, Modifier.fillMaxWidth()) { currency = it }
         MonetaryTextField(tr("Optional amount"), amount, { amount = it }, Modifier.fillMaxWidth())
@@ -172,7 +173,7 @@ internal fun TemplateEditor(
 internal fun PlanSelect(label: String, selected: String?, options: Map<String, String>, optional: Boolean = false,
                         fallback: String = "Choose an option", onSelect: (String?) -> Unit) {
     val keys: List<String?> = if (optional) listOf(null) + options.keys else options.keys.toList()
-    Select(label, selected, keys, { options[it] ?: fallback }, Modifier.fillMaxWidth(), onSelect)
+    Select(label, selected, keys, { options[it] ?: fallback }, Modifier.fillMaxWidth(), onSelect = onSelect)
 }
 
 @Composable

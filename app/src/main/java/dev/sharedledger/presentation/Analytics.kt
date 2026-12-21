@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import dev.sharedledger.data.Entry
 import dev.sharedledger.data.categoryColors
+import dev.sharedledger.data.searchNames
 import dev.sharedledger.domain.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -43,7 +44,7 @@ private data class Point(val label: String, val a: BigDecimal, val b: BigDecimal
 private data class Report(
     val trends: List<Point>, val months: List<Point>, val memberSpend: List<Point>, val accountSpend: List<Point>,
     val averageDay: BigDecimal, val averageMonth: BigDecimal,
-    val largest: Entry?, val largestCategory: String?, val difference: BigDecimal?, val approximateDifference: Boolean
+    val largest: Entry?, val largestCategoryId: String?, val difference: BigDecimal?, val approximateDifference: Boolean
 )
 
 private val historySelectionSaver = Saver<Set<String>?, ArrayList<String>>(
@@ -57,7 +58,7 @@ fun AnalyticsScreen(state: LedgerState, vm: LedgerViewModel, drill: (EntryType, 
     val entries = state.entries
     val accounts = state.ledger.accounts
     val categories = state.ledger.categories
-    val names = remember(categories) { categories.associate { it.id to it.name } }
+    val categoryNames = categoryLabels(categories)
     val members = remember(state.ledger.members) { state.ledger.members.associate { it.userId to it.name } }
     val accountNames = remember(accounts) { accounts.associate { it.id to it.name } }
     val currency = budget.currency
@@ -108,7 +109,7 @@ fun AnalyticsScreen(state: LedgerState, vm: LedgerViewModel, drill: (EntryType, 
                 state.totals.expenses.divide(BigDecimal.valueOf(months), MathContext.DECIMAL64),
                 entries.filter { it.type == EntryType.EXPENSE && it.budgetCurrency == currency && it.budgetAmount != null }
                     .maxByOrNull { it.budgetAmount!!.decimal() },
-                spendingBy(entries, currency) { it.categoryId }.keys.firstOrNull()?.let(names::get), delta,
+                spendingBy(entries, currency) { it.categoryId }.keys.firstOrNull(), delta,
                 past.approximateExpenses || state.totals.approximateExpenses)
         }
     }
@@ -125,8 +126,8 @@ fun AnalyticsScreen(state: LedgerState, vm: LedgerViewModel, drill: (EntryType, 
                 Select("Member filter", state.filters.payer, listOf(null) + members.keys, { members[it] ?: "All members" },
                     modifier) { vm.filters.value = state.filters.copy(payer = it) }
             }
-            Select("Category filter", state.filters.category, listOf(null) + names.keys, { names[it] ?: "All categories" },
-                Modifier.fillMaxWidth()) { vm.filters.value = state.filters.copy(category = it) }
+            CategorySelect("Category filter", state.filters.category, categories, Modifier.fillMaxWidth(),
+                optional = true, fallback = "All categories") { vm.filters.value = state.filters.copy(category = it) }
         }
         item { Panel(Modifier.fillMaxWidth()) {
             Text(tr("Period summary"), style = MaterialTheme.typography.titleLarge)
@@ -138,7 +139,7 @@ fun AnalyticsScreen(state: LedgerState, vm: LedgerViewModel, drill: (EntryType, 
                 Measure(tr("Average daily expenses"), valuationMoney(it.averageDay, currency, state.totals.approximateExpenses))
                 Measure(tr("Average monthly expenses"), valuationMoney(it.averageMonth, currency, state.totals.approximateExpenses))
                 it.largest?.let { row -> Measure(tr("Largest expense"), valuationMoney(row.budgetAmount!!.decimal(), currency, row.isBudgetApproximate())) }
-                it.largestCategory?.let { name -> Measure(tr("Most expensive category"), name) }
+                categoryNames[it.largestCategoryId]?.let { name -> Measure(tr("Most expensive category"), name) }
                 it.difference?.let { value ->
                     val percent = java.text.NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }.format(value)
                     Measure(tr("Change versus previous period"), (if (it.approximateDifference) "≈ " else "") +
@@ -243,7 +244,7 @@ private fun CategoryHistoryPanel(state: LedgerState, currency: String) {
     val eligible = categories.filter { it.type == chartType && (categoryFilter == null || it.id == categoryFilter) }
     val entries = state.entries
     val selectedForType = if (chartType == EntryType.INCOME) income else expenses
-    val options = eligible.associate { it.id to it.name }
+    val options = categoryLabels(eligible)
     val selected = if (categoryFilter != null || selectedForType == null) {
         setOfNotNull(entries.firstOrNull { it.categoryId in options }?.categoryId ?: eligible.firstOrNull()?.id)
     } else selectedForType.intersect(options.keys)
@@ -263,10 +264,15 @@ private fun CategoryHistoryPanel(state: LedgerState, currency: String) {
             FilterChip(type == EntryType.INCOME, { type = EntryType.INCOME }, { Text(tr("Income")) },
                 Modifier.testTag("category-history-income"))
         }
-        if (categoryFilter == null) HistorySeriesPicker("Categories", options, selected) {
+        if (categoryFilter == null) HistorySeriesPicker("Categories", options, selected,
+            searchTerms = remember(eligible) { eligible.associate { it.id to it.searchNames() } }) {
             if (chartType == EntryType.INCOME) income = it else expenses = it
         }
-        history?.let { HistoryChart(it, currency, "category-history-chart") }
+        history?.let { chart ->
+            HistoryChart(chart.copy(series = chart.series.map { series ->
+                series.copy(name = options[series.id] ?: series.name)
+            }), currency, "category-history-chart")
+        }
     }
 }
 

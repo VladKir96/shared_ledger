@@ -1,5 +1,7 @@
 package dev.sharedledger.domain
 
+import dev.sharedledger.data.categoryNameKey
+
 import dev.sharedledger.data.Account
 import dev.sharedledger.data.BalanceAdjustment
 import dev.sharedledger.data.Entry
@@ -116,6 +118,9 @@ data class Filters(
 fun filterEntries(entries: List<Entry>, span: DateSpan, filters: Filters, categories: Map<String, String>, budgetCurrency: String): List<Entry> {
     val lower = span.from?.toString()
     val upper = span.to?.toString()
+    val query = filters.query.categoryNameKey()
+    val matchingCategories = if (query.isEmpty()) emptySet() else
+        categories.filterValues { it.categoryNameKey().contains(query) }.keys
     val matching = entries.filter { entry ->
         val amount = if (entry.type == EntryType.BALANCE_ADJUSTMENT && entry.currency == budgetCurrency)
             entry.amount.decimal().abs() else entry.budgetAmount?.takeIf { entry.budgetCurrency == budgetCurrency }?.decimal()
@@ -127,8 +132,8 @@ fun filterEntries(entries: List<Entry>, span: DateSpan, filters: Filters, catego
             (filters.currency == null || filters.currency == entry.currency) &&
             (filters.minimum == null || amount != null && amount >= filters.minimum) &&
             (filters.maximum == null || amount != null && amount <= filters.maximum) &&
-            (filters.query.isBlank() || entry.note.contains(filters.query, true) ||
-                categories[entry.categoryId]?.contains(filters.query, true) == true)
+            (query.isEmpty() || entry.note.categoryNameKey().contains(query) ||
+                entry.categoryId in matchingCategories)
     }
     return matching.sortedWith(compareByDescending<Entry> { it.date }.thenByDescending { it.createdAt })
 }

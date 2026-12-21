@@ -455,6 +455,50 @@ class DeletionSyncTest {
         }
     }
 
+    @Test fun categoryTranslationsSyncAcrossOwnerDevicesWithoutChangingMembershipOrHistory() = runBlocking {
+        val server = Server()
+        fun client(user: String) = Client(server, user, Room.inMemoryDatabaseBuilder(context, LedgerDatabase::class.java).build())
+        client(OWNER).use { russian ->
+            client(OWNER).use { serbian ->
+                client(EDITOR).use { editor ->
+                    assertTrue(russian.sync.synchronize())
+                    val seed = checkNotNull(russian.dao.category(CATEGORY)).copy(defaultCategoryKey = "expense_groceries")
+                    russian.repo.saveCategory(seed)
+                    assertTrue(russian.sync.synchronize())
+                    assertTrue(serbian.sync.synchronize())
+                    assertTrue(editor.sync.synchronize())
+                    assertEquals(2, editor.dao.categories(BUDGET).size)
+                    val history = russian.dao.entries(BUDGET)
+
+                    server.offline += OWNER
+                    russian.repo.saveCategory(seed.copy(localizedNames = mapOf("ru" to "Продукты питания")))
+                    serbian.repo.saveCategory(checkNotNull(serbian.dao.category(CATEGORY)).copy(localizedNames = mapOf("sr" to "Hrana")))
+                    assertFalse(russian.sync.synchronize())
+                    assertFalse(serbian.sync.synchronize())
+                    server.offline -= OWNER
+
+                    assertTrue(russian.sync.synchronize())
+                    assertTrue(serbian.sync.synchronize())
+                    assertTrue(serbian.sync.synchronize())
+                    assertTrue(russian.sync.synchronize())
+                    assertTrue(editor.sync.synchronize())
+                    for (device in listOf(russian, serbian, editor)) {
+                        val category = checkNotNull(device.dao.category(CATEGORY))
+                        assertEquals("Продукты питания", category.displayName(CategoryLanguage.RU))
+                        assertEquals("Hrana", category.displayName(CategoryLanguage.SR))
+                        assertEquals("Groceries", category.displayName(CategoryLanguage.EN))
+                        assertEquals(history, device.dao.entries(BUDGET))
+                        assertEquals(2, device.dao.categories(BUDGET).size)
+                    }
+                    assertTrue(runCatching { editor.repo.saveCategory(seed) }.isFailure)
+                    val budget = checkNotNull(editor.dao.budget(BUDGET))
+                    editor.dao.put(budget.copy(role = Role.VIEWER))
+                    assertTrue(runCatching { editor.repo.restoreMissingCategories(BUDGET, setOf("expense_tips")) }.isFailure)
+                }
+            }
+        }
+    }
+
     private class Client(server: Server, user: String, private val db: LedgerDatabase) : AutoCloseable {
         val rates = Rates(db, emptyList())
         val repo = LedgerRepository(db, rates)

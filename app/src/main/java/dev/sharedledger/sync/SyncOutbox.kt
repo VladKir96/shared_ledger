@@ -55,6 +55,7 @@ internal fun PendingChange.dependencies(body: JsonObject): List<Pair<String, Str
 internal fun PendingChange.pushPayload(body: JsonObject): JsonObject = when {
     deletesEntry(body) && (baseVersion > 0 || body.string("ruleId") == null) ->
         buildJsonObject { put("deletedAt", body.getValue("deletedAt")) }
+    CATEGORY_BASE in body -> JsonObject(body - CATEGORY_BASE)
     SHOPPING_BASE in body -> JsonObject(body - SHOPPING_BASE)
     else -> body
 }
@@ -90,7 +91,7 @@ internal fun PendingChange.rebasedShoppingOrder(remote: JsonObject, version: Lon
 private fun String.shoppingItem(): ShoppingItem? = runCatching { ledgerJson.decodeFromString<ShoppingItem>(this) }.getOrNull()
 
 internal enum class SyncFailure {
-    PERMISSION, CONSTRAINT, INVALID, CONFLICT, REJECTED;
+    PERMISSION, CONSTRAINT, INVALID, CONFLICT, REJECTED, CATEGORY_SERVER_UPGRADE;
 
     companion object {
         fun from(e: CloudError): SyncFailure = when {
@@ -113,6 +114,7 @@ internal fun PendingChange.failureTitle(): String =
     if (deletesEntry()) "Transaction deletion needs attention" else "Change needs attention"
 
 internal fun PendingChange.failureMessage(): String = when (failure) {
+    SyncFailure.CATEGORY_SERVER_UPGRADE.name -> "Install the multilingual categories migration on Supabase, then retry sync."
     SyncFailure.PERMISSION.name -> "This change is saved on this device. Ask the budget owner to restore editing access, then retry."
     else -> if (deletesEntry())
         "The transaction was deleted on this device. The server rejected the change. Update the Supabase migrations if needed, then retry sync."

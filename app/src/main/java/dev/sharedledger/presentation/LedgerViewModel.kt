@@ -76,7 +76,7 @@ class LedgerViewModel @Inject constructor(val repository: LedgerRepository, val 
         val data = if (visible != null && ledgerId == visible.id)
             ledger.copy(plans = ledger.plans.filter { it.deletedAt == null && it.visibleIn(visible) }) else Ledger()
         val currency = visible?.currency ?: prefs.defaultCurrency
-        val names = data.categories.associate { it.id to it.name }
+        val names = data.categories.associate { it.id to it.searchNames().joinToString("\n") }
         val matching = filterEntries(data.entries, range.span, filter, names, currency)
         val previous = if (range.mode == PeriodMode.ALL) emptyList() else filterEntries(data.entries, range.shift(-1).span, filter, names, currency)
         val history = if (data.adjustments.isEmpty()) matching else filterEntries(data.accountEntries, range.span, filter, names, currency)

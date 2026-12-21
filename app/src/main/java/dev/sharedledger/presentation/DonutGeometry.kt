@@ -18,12 +18,13 @@ internal data class Slice(
     val key: String get() = id ?: "uncategorized"
 }
 
-internal fun slices(entries: List<Entry>, currency: String, type: EntryType, categories: List<Category>): List<Slice> {
+internal fun slices(entries: List<Entry>, currency: String, type: EntryType, categories: List<Category>,
+                    names: Map<String, String> = emptyMap()): List<Slice> {
     val index = categories.associateBy { it.id }
     val approximations = estimatedGroups(entries, currency, type, Entry::categoryId)
     return spendingBy(entries, currency, type, Entry::categoryId).filterValues { it.signum() > 0 }.map { (key, amount) ->
         val category = index[key]
-        Slice(key, category?.name ?: "Uncategorized", category?.color ?: 0xFF82968A, category?.icon ?: "more", amount, key in approximations)
+        Slice(key, names[key] ?: category?.name ?: "Uncategorized", category?.color ?: 0xFF82968A, category?.icon ?: "more", amount, key in approximations)
     }
 }
 

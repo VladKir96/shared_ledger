@@ -107,7 +107,8 @@ fun Distribution(
     swipeEnabled: Boolean = false
 ) {
     val type = selection.type
-    val sectors = remember(entries, currency, categories, type) { donutSectors(slices(entries, currency, type, categories)) }
+    val names = categoryLabels(categories)
+    val sectors = remember(entries, currency, categories, names, type) { donutSectors(slices(entries, currency, type, categories, names)) }
     val sums = remember(entries, currency) { totals(entries, currency) }
     val selected = sectors.firstOrNull { it.slice.key == selection.category }
     LaunchedEffect(sectors, selection.category) {
@@ -118,8 +119,8 @@ fun Distribution(
     val categoriesLabel = stringResource(R.string.chart_categories)
     val breakdown: @Composable (EntryType) -> Unit = { shownType ->
         val active = shownType == type
-        val shownSectors = if (active) sectors else remember(entries, currency, categories, shownType) {
-            donutSectors(slices(entries, currency, shownType, categories))
+        val shownSectors = if (active) sectors else remember(entries, currency, categories, names, shownType) {
+            donutSectors(slices(entries, currency, shownType, categories, names))
         }
         DistributionContent(shownType, shownSectors, selected.takeIf { active }, currency,
             if (shownType == EntryType.EXPENSE) sums.outgoing else sums.incoming, categoriesLabel,

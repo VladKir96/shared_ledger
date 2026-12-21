@@ -25,8 +25,8 @@ data class ImportReview internal constructor(
     val attention: Int,
     val warnings: List<String>,
     val accounts: List<String>,
-    val categories: List<String>,
     val sample: Entry?,
+    internal val categoryPreview: List<Pair<Boolean, Category>>,
     internal val fingerprint: String
 )
 
@@ -89,8 +89,23 @@ internal class ImportMerge(private val repo: LedgerRepository) {
             a.currency == b.currency && a.type == b.type && b.deletedAt == null
         }, { !it.archived && it.deletedAt == null }, dao::account)
         val categoryMap = context.match("category", source.categories, savedCategories, Category::importKey, { a, b ->
-            a.type == b.type && b.deletedAt == null
-        }, { !it.archived && it.deletedAt == null }, dao::category)
+            a.type == b.type && b.deletedAt == null &&
+                (a.defaultCategoryKey == null || b.defaultCategoryKey == null || a.defaultCategoryKey == b.defaultCategoryKey)
+        }, { !it.archived && it.deletedAt == null }, dao::category, matchRecord = { incoming ->
+            val sameType = savedCategories.filter { it.type == incoming.type && it.deletedAt == null }
+            val stable = sameType.firstOrNull { it.id == incoming.id }
+                ?: incoming.defaultCategoryKey?.takeIf { !preview.fromCsv || incoming.id in preview.csvExplicitKeys }
+                    ?.let { key -> sameType.firstOrNull { it.defaultCategoryKey == key } }
+            if (stable != null || !preview.fromCsv) stable else {
+                val names = incoming.searchNames().mapTo(hashSetOf(), String::categoryNameKey)
+                val candidates = sameType.filter { !it.archived &&
+                    it.searchNames().any { name -> name.categoryNameKey() in names } }
+                require(candidates.size <= 1) {
+                    "Multiple categories match ${incoming.name}. Add a category_id column to choose the category."
+                }
+                candidates.singleOrNull()
+            }
+        }, allowSharedMatch = preview.fromCsv)
         fun account(id: String) = accountMap.getValue(id).id
         fun category(id: String) = categoryMap.getValue(id).id
         val accountOrder = savedAccounts.maxOfOrNull(Account::order)
@@ -104,11 +119,29 @@ internal class ImportMerge(private val repo: LedgerRepository) {
                 icon = c.icon.takeIf { it.length in 1..40 } ?: "more", color = c.color.takeIf { it in 0..0xffffffffL } ?: categoryColors.first()) }
             .toMutableList()
         if (existing == null) {
-            val available = categories.filter { !it.archived && it.deletedAt == null }.mapTo(hashSetOf(), Category::importKey)
-            for (default in startingCategories(budget.id).filter { it.importKey() !in available }) {
-                val id = importId("default-category:${budget.id}:${default.type}:${default.name}")
-                require(dao.category(id) == null && categories.none { it.id == id }) { "A default category identifier is already in use." }
-                categories.add(default.copy(id = id, order = categories.size))
+            // A new destination used to reuse an unambiguous legacy name when seeding.
+            // Keep that import behavior without reclassifying categories in existing budgets.
+            val occupied = categories.mapNotNullTo(hashSetOf(), Category::defaultCategoryKey)
+            val candidates = categories.filter {
+                it.defaultCategoryKey == null && it.originalLanguage == null && it.localizedNames == null
+            }.mapNotNull { category ->
+                defaultCategoryNamed(category.name, category.type)?.let { it to category }
+            }.groupBy({ it.first }, { it.second })
+            for ((definition, matches) in candidates) {
+                val category = matches.singleOrNull() ?: continue
+                if (definition.key in occupied || category.archived || category.deletedAt != null) continue
+                val language = definition.names.entries.find { it.value.categoryNameKey() == category.name.categoryNameKey() }
+                val override = language?.takeIf { it.value != category.name }?.let { mapOf(it.key to category.name) }
+                categories[categories.indexOf(category)] = category.copy(defaultCategoryKey = definition.key,
+                    localizedNames = override)
+            }
+            for (definition in missingDefaults(categories)) {
+                val default = definition.create(budget.id)
+                require(dao.category(default.id) == null && categories.none { it.id == default.id }) {
+                    "A default category identifier is already in use."
+                }
+                val next = appendOrder(categories.filter { it.type == default.type }.maxOfOrNull(Category::order), 0)
+                categories.add(default.copy(createdAt = budget.createdAt, updatedAt = budget.updatedAt, order = next))
             }
         }
 
@@ -203,13 +236,13 @@ internal class ImportMerge(private val repo: LedgerRepository) {
         }
         val accountDetails = accountMap.values.mapNotNull { it.existing }.map { "Reuse ${it.name} (${it.currency})" } +
             accounts.map { "Create ${it.name} (${it.currency})" }
-        val categoryDetails = categoryMap.values.mapNotNull { it.existing }.map { "Reuse ${it.name} (${it.type.name.lowercase()})" } +
-            categories.map { "Create ${it.name} (${it.type.name.lowercase()})" }
+        val categoryPreview = categoryMap.values.mapNotNull { it.existing }.distinctBy(Category::id).map { true to it } +
+            categories.map { false to it }
         val fingerprint = importId(context.links.joinToString("|") { "${it.kind}:${it.sourceId}:${it.targetId}" } +
             entries.joinToString("|", prefix = "|") { it.id } + planning.joinToString("|") { it.id } + adjustments.joinToString("|") { it.id } + (existing == null))
         return Plan(ImportReview(budget, entries.size + adjustments.size, accounts.size, accountMap.size - accounts.size,
             categories.size, categoryMap.values.count { it.existing != null }, duplicates, attention, warnings,
-            accountDetails, categoryDetails, entries.firstOrNull(), fingerprint),
+            accountDetails, entries.firstOrNull(), categoryPreview, fingerprint),
             existing == null, accounts + categories + rules + entries + planning + adjustments, context.links)
     }
 }
@@ -239,7 +272,8 @@ private class Mapping(private val budget: String, private val source: String, li
 
     suspend fun <T : LedgerRecord, K> match(
         kind: String, incoming: List<T>, local: List<T>, key: (T) -> K,
-        compatible: (T, T) -> Boolean, available: (T) -> Boolean, load: suspend (String) -> T?
+        compatible: (T, T) -> Boolean, available: (T) -> Boolean, load: suspend (String) -> T?,
+        matchRecord: ((T) -> T?)? = null, allowSharedMatch: Boolean = false
     ): Map<String, Mapped<T>> {
         val localById = local.associateBy(LedgerRecord::id)
         val localByKey = local.filter(available).groupBy(key)
@@ -249,8 +283,11 @@ private class Mapping(private val budget: String, private val source: String, li
             // Prefer a saved link or previously allocated stable ID before using a name.
             val allocated = find(kind, record.id, localById, load)
             val matchKey = key(record)
-            val match = allocated.existing?.takeIf { compatible(record, it) && it.id !in claimed }
-                ?: localByKey[matchKey]?.singleOrNull()?.takeIf { sourceByKey[matchKey] == 1 && it.id !in claimed }
+            val match = allocated.existing?.takeIf { compatible(record, it) && (allowSharedMatch || it.id !in claimed) }
+                ?: matchRecord?.invoke(record)?.takeIf { compatible(record, it) && (allowSharedMatch || it.id !in claimed) }
+                ?: localByKey[matchKey]?.singleOrNull()?.takeIf {
+                    compatible(record, it) && sourceByKey[matchKey] == 1 && it.id !in claimed
+                }
             val mapped = when {
                 match != null -> remember(kind, record.id, match.id, match)
                 allocated.existing == null && allocated.id !in claimed -> remember<T>(kind, record.id, allocated.id, null)
