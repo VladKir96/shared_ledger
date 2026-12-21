@@ -66,7 +66,8 @@ data class Category(
     override val deletedAt: Long? = null,
     val defaultCategoryKey: String? = null,
     val originalLanguage: String? = null,
-    val localizedNames: Map<String, String>? = null
+    val localizedNames: Map<String, String>? = null,
+    val localizedDescriptions: Map<String, String>? = null
 ) : LedgerRecord
 
 @OptIn(ExperimentalSerializationApi::class)

@@ -41,7 +41,7 @@ object LedgerModule {
             .addMigrations(LedgerDatabase.MIGRATION_1_2, LedgerDatabase.MIGRATION_2_3, LedgerDatabase.MIGRATION_3_4,
                 LedgerDatabase.MIGRATION_4_5, LedgerDatabase.MIGRATION_5_6, LedgerDatabase.MIGRATION_6_7,
                 LedgerDatabase.MIGRATION_7_8, LedgerDatabase.MIGRATION_8_9, LedgerDatabase.MIGRATION_9_10, LedgerDatabase.MIGRATION_10_11,
-                LedgerDatabase.MIGRATION_11_12).build()
+                LedgerDatabase.MIGRATION_11_12, LedgerDatabase.MIGRATION_12_13).build()
 
     @Provides
     fun dao(database: LedgerDatabase): LedgerDao = database.ledger()

@@ -115,6 +115,7 @@ class Portability @Inject constructor(private val repo: LedgerRepository) {
             it.id.requireId(); it.name.cleanName()
             require(it.budgetId == budget.id && it.type.isCashFlow)
             normalizedCategoryNames(it.localizedNames)
+            normalizedCategoryDescriptions(it.localizedDescriptions)
             require(it.originalLanguage == null || CategoryLanguage.entries.any { language -> language.tag == it.originalLanguage })
             it.defaultCategoryKey?.let { key ->
                 require(it.defaultDefinition() != null && defaultKeys.add(it.type to key)) {
@@ -222,7 +223,8 @@ class Portability @Inject constructor(private val repo: LedgerRepository) {
                 val current = existingCategories[mapped] ?: dao.category(mapped)
                 require(current == null || current.budgetId == budget.id) { "A category identifier belongs to another budget." }
                 require(current == null || current.type == it.type) { "An existing category uses a different transaction type." }
-                if (current == null) repo.store(budget, it.copy(id = mapped, budgetId = budget.id))
+                if (current == null) repo.store(budget, it.copy(id = mapped, budgetId = budget.id,
+                    localizedDescriptions = normalizedCategoryDescriptions(it.localizedDescriptions)))
             }
             value.members.forEach {
                 if (it.userId !in existingMembers) dao.put(it.copy(budgetId = budget.id))

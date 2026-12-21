@@ -19,4 +19,13 @@
     <string name="category_import_reuse">Reuse %1$s (%2$s)</string>
     <string name="category_import_create">Create %1$s (%2$s)</string>
     <string name="category_edit">Edit category</string>
+    <string name="category_help_for">Category help for %1$s</string>
+    <string name="category_help_examples">Examples</string>
+    <string name="category_help_related">See also</string>
+    <string name="category_help_close">Close</string>
+    <string name="category_description_language">Description (%1$s)</string>
+    <string name="category_description_bundled">Leave blank to use the default description.</string>
+    <string name="category_description_length">Optional · Characters used %1$d / %2$d</string>
+    <string name="category_description_restore">Restore default descriptions</string>
+    <string name="category_description_restore_message">Remove your custom descriptions and use the bundled descriptions?</string>
 </resources>

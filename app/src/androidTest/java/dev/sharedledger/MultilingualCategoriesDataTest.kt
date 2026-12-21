@@ -69,7 +69,8 @@ class MultilingualCategoriesDataTest {
                     VALUES (?,?,?,?,'EXPENSE','100','RSD','RSD','RSD','2026-12-21','100','100','Old receipt',1,1)""",
                     arrayOf(entry, budget, account, food.id))
             }
-            migration.runMigrationsAndValidate(dbName, 12, true, LedgerDatabase.MIGRATION_11_12).close()
+            migration.runMigrationsAndValidate(dbName, 13, true, LedgerDatabase.MIGRATION_11_12,
+                LedgerDatabase.MIGRATION_12_13).close()
             Room.databaseBuilder(context, LedgerDatabase::class.java, dbName).build().useDatabase { db ->
                 runBlocking {
                     val repo = LedgerRepository(db, Rates(db, emptyList()))
@@ -93,6 +94,39 @@ class MultilingualCategoriesDataTest {
                 }
             }
         } finally { context.deleteDatabase(dbName) }
+    }
+
+    @Test fun upgradeRetainsNamesAndDescriptionsSurviveJsonRoundTrip() {
+        val database = "category-help-${id()}"
+        val budget = id()
+        val category = id()
+        try {
+            migration.createDatabase(database, 12).use { db ->
+                db.execSQL("INSERT INTO budgets (id,name,currency,type,icon,color,role,createdAt,updatedAt) VALUES (?,'Budget','RSD','PERSONAL','wallet',1,'OWNER',1,1)", arrayOf(budget))
+                db.execSQL("""
+                    INSERT INTO categories (id,budgetId,name,type,icon,color,`order`,archived,createdAt,updatedAt,originalLanguage,localizedNames)
+                    VALUES (?,?,'Badminton','EXPENSE','sports',123,1,1,1,1,'en','{"ru":"Бадминтон"}')
+                """.trimIndent(), arrayOf(category, budget))
+            }
+            migration.runMigrationsAndValidate(database, 13, true, LedgerDatabase.MIGRATION_12_13).close()
+            Room.databaseBuilder(context, LedgerDatabase::class.java, database).build().useDatabase { db ->
+                runBlocking {
+                    val repo = LedgerRepository(db, Rates(db, emptyList()))
+                    val legacy = requireNotNull(repo.dao.category(category))
+                    assertTrue(legacy.archived)
+                    assertEquals("Бадминтон", legacy.displayName(CategoryLanguage.RU))
+                    assertNull(legacy.localizedDescriptions)
+                    repo.saveCategory(legacy.copy(localizedDescriptions = mapOf("sr" to " Teren i reketi ")))
+                    val files = Portability(repo)
+                    val backup = files.export(listOf(budget), DateSpan())
+                    val decoded = files.decodeJson(files.encode(backup, false))
+                    assertEquals(category, decoded.archive.budgets.single().categories.single().id)
+                    assertEquals(mapOf("sr" to "Teren i reketi"), decoded.archive.budgets.single().categories.single().localizedDescriptions)
+                    repo.saveCategory(requireNotNull(repo.dao.category(category)).copy(localizedDescriptions = emptyMap()))
+                    assertFalse(requireNotNull(repo.dao.category(category)).hasHelp())
+                }
+            }
+        } finally { context.deleteDatabase(database) }
     }
 
     @Test fun backupsRoundTripAndCsvMatchesIdentifiersThenTranslations() = runBlocking {

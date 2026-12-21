@@ -203,23 +203,18 @@ class LedgerRepository @Inject constructor(val db: LedgerDatabase, private val r
         require(value.originalLanguage == null || CategoryLanguage.entries.any { it.tag == value.originalLanguage })
         val draft = if (previous == null || editingBase == null) value else {
             require(previous.id == editingBase.id)
-            val overrides = previous.localizedNames.orEmpty().toMutableMap()
-            for (language in CategoryLanguage.entries) {
-                val tag = language.tag
-                val edited = value.localizedNames?.get(tag)
-                if (edited != editingBase.localizedNames?.get(tag)) {
-                    if (edited == null) overrides.remove(tag) else overrides[tag] = edited
-                }
-            }
             previous.copy(
                 name = if (value.name != editingBase.name) value.name else previous.name,
                 originalLanguage = if (value.originalLanguage != editingBase.originalLanguage) value.originalLanguage else previous.originalLanguage,
-                localizedNames = overrides,
+                localizedNames = applyCategoryTextEdits(editingBase.localizedNames, value.localizedNames, previous.localizedNames),
+                localizedDescriptions = applyCategoryTextEdits(editingBase.localizedDescriptions, value.localizedDescriptions,
+                    previous.localizedDescriptions),
                 icon = if (value.icon != editingBase.icon) value.icon else previous.icon,
                 color = if (value.color != editingBase.color) value.color else previous.color
             )
         }
         store(budget, draft.copy(name = draft.name.cleanName(), localizedNames = normalizedCategoryNames(draft.localizedNames),
+            localizedDescriptions = normalizedCategoryDescriptions(draft.localizedDescriptions ?: previous?.localizedDescriptions),
             updatedAt = System.currentTimeMillis()), categoryBase = previous)
     }
 

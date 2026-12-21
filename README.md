@@ -111,7 +111,7 @@ Use **Settings → Import and export** to merge JSON or CSV into a writable budg
 
 New personal and shared budgets start with 36 expense and 13 income categories. Their English, Russian, and Serbian Latin names are available offline. Each device displays categories in its own **Settings → Language** selection.
 
-Under **Settings → Categories**, choose **Add category** or edit an existing one. Enter a name in any supported language and open **Additional languages** to add optional translations. Built-in categories support custom names and a **Restore default names** action. Category and transaction search accept translated names regardless of the display language.
+Under **Settings → Categories**, choose **Add category** or edit an existing one. Enter a name in any supported language and open **Additional languages** to add optional translations. Built-in categories support custom names and a **Restore default names** action. Category and transaction search accept translated names regardless of the display language. Tap the question mark beside a category to see offline explanations, examples, and related categories. The same editor lets you write optional descriptions in each language.
 
 Existing budgets keep their category IDs and history. Owners can use **Restore missing default categories** to preview and add selected entries without reopening archived categories. Shared budgets require the [multilingual categories database migration](docs/setup-guide.md#multilingual-categories-for-shared-budgets). See the [category catalog and upgrade behavior](docs/categories.md).
 

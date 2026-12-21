@@ -471,8 +471,10 @@ class DeletionSyncTest {
                     val history = russian.dao.entries(BUDGET)
 
                     server.offline += OWNER
-                    russian.repo.saveCategory(seed.copy(localizedNames = mapOf("ru" to "Продукты питания")))
-                    serbian.repo.saveCategory(checkNotNull(serbian.dao.category(CATEGORY)).copy(localizedNames = mapOf("sr" to "Hrana")))
+                    russian.repo.saveCategory(seed.copy(localizedNames = mapOf("ru" to "Продукты питания"),
+                        localizedDescriptions = mapOf("ru" to "Еда для дома")))
+                    serbian.repo.saveCategory(checkNotNull(serbian.dao.category(CATEGORY)).copy(
+                        localizedNames = mapOf("sr" to "Hrana"), localizedDescriptions = mapOf("sr" to "Hrana za kuću")))
                     assertFalse(russian.sync.synchronize())
                     assertFalse(serbian.sync.synchronize())
                     server.offline -= OWNER
@@ -486,6 +488,8 @@ class DeletionSyncTest {
                         val category = checkNotNull(device.dao.category(CATEGORY))
                         assertEquals("Продукты питания", category.displayName(CategoryLanguage.RU))
                         assertEquals("Hrana", category.displayName(CategoryLanguage.SR))
+                        assertEquals("Еда для дома", category.description(CategoryLanguage.RU))
+                        assertEquals("Hrana za kuću", category.description(CategoryLanguage.SR))
                         assertEquals("Groceries", category.displayName(CategoryLanguage.EN))
                         assertEquals(history, device.dao.entries(BUDGET))
                         assertEquals(2, device.dao.categories(BUDGET).size)

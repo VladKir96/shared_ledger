@@ -19,4 +19,13 @@
     <string name="category_import_reuse">Использовать %1$s (%2$s)</string>
     <string name="category_import_create">Создать %1$s (%2$s)</string>
     <string name="category_edit">Изменить категорию</string>
+    <string name="category_help_for">Справка о категории «%1$s»</string>
+    <string name="category_help_examples">Примеры</string>
+    <string name="category_help_related">Смотрите также</string>
+    <string name="category_help_close">Закрыть</string>
+    <string name="category_description_language">Описание (%1$s)</string>
+    <string name="category_description_bundled">Оставьте поле пустым, чтобы использовать стандартное описание.</string>
+    <string name="category_description_length">Необязательно · Символы %1$d из %2$d</string>
+    <string name="category_description_restore">Восстановить стандартные описания</string>
+    <string name="category_description_restore_message">Удалить ваши описания и использовать стандартные?</string>
 </resources>

@@ -38,6 +38,11 @@ internal fun CategoryEditor(
     var color by rememberSaveable(category.id) { mutableLongStateOf(category.color) }
     var type by rememberSaveable(category.id) { mutableStateOf(category.type) }
     var expanded by rememberSaveable(category.id) { mutableStateOf(false) }
+    val descriptions = category.localizedDescriptions.orEmpty()
+    var enDescription by rememberSaveable(category.id) { mutableStateOf(descriptions["en"].orEmpty()) }
+    var ruDescription by rememberSaveable(category.id) { mutableStateOf(descriptions["ru"].orEmpty()) }
+    var srDescription by rememberSaveable(category.id) { mutableStateOf(descriptions["sr"].orEmpty()) }
+    var confirmDescriptionReset by rememberSaveable(category.id) { mutableStateOf(false) }
     var confirmReset by rememberSaveable(category.id) { mutableStateOf(false) }
     var duplicate by rememberSaveable(category.id) { mutableStateOf(false) }
     val new = category.name.isEmpty()
@@ -55,13 +60,17 @@ internal fun CategoryEditor(
         active.tag in names -> active.tag
         else -> names.keys.firstOrNull()
     }
+    val descriptionFields = mapOf("en" to enDescription, "ru" to ruDescription, "sr" to srDescription)
+    val descriptionOverrides = descriptionFields.mapValues { it.value.trim() }.filterValues(String::isNotEmpty)
     val edited = category.copy(name = original, originalLanguage = origin, localizedNames = overrides,
+        localizedDescriptions = descriptionOverrides.takeIf { it.isNotEmpty() || category.localizedDescriptions != null },
         icon = icon, color = color, type = type,
         order = if (new) (existing.filter { it.type == type }.maxOfOrNull(Category::order) ?: -1) + 1 else category.order)
-    val enabled = original.isNotBlank() && names.values.all { it.length <= 80 }
+    val enabled = original.isNotBlank() && names.values.all { it.length <= 80 } &&
+        descriptionOverrides.values.all { it.length <= CATEGORY_DESCRIPTION_LIMIT }
 
     @Composable
-    fun nameField(language: CategoryLanguage) {
+    fun languageFields(language: CategoryLanguage) {
         val value = fields.getValue(language.tag)
         val fallback = defaults?.names?.get(language.tag) ?: original
         OutlinedTextField(value, {
@@ -76,6 +85,20 @@ internal fun CategoryEditor(
             } else null,
             singleLine = true, isError = value.trim().length > 80,
             modifier = Modifier.fillMaxWidth().testTag("category-name-${language.tag}"))
+        val description = descriptionFields.getValue(language.tag)
+        OutlinedTextField(description, {
+            when (language) {
+                CategoryLanguage.EN -> enDescription = it
+                CategoryLanguage.RU -> ruDescription = it
+                CategoryLanguage.SR -> srDescription = it
+            }
+        }, label = { Text(stringResource(R.string.category_description_language, language.label())) },
+            supportingText = {
+                Text(if (description.isBlank() && defaults != null) stringResource(R.string.category_description_bundled)
+                    else stringResource(R.string.category_description_length, description.trim().length, CATEGORY_DESCRIPTION_LIMIT))
+            },
+            minLines = 2, maxLines = 4, isError = description.trim().length > CATEGORY_DESCRIPTION_LIMIT,
+            modifier = Modifier.fillMaxWidth().testTag("category-description-${language.tag}"))
     }
 
     EditDialog(if (new) tr("Add category") else stringResource(R.string.category_edit), dismiss, enabled, {
@@ -89,16 +112,21 @@ internal fun CategoryEditor(
     }) {
         if (new) Select("Type", type, listOf(EntryType.EXPENSE, EntryType.INCOME), { it.label() },
             Modifier.fillMaxWidth()) { type = it }
-        nameField(active)
+        languageFields(active)
         val additional = CategoryLanguage.entries.filter { it != active }
-        val available = additional.count { it.tag in names || defaults?.names?.containsKey(it.tag) == true }
+        val available = additional.count { it.tag in names || it.tag in descriptionOverrides || defaults?.names?.containsKey(it.tag) == true }
         TextButton({ expanded = !expanded }, Modifier.testTag("category-additional-languages")) {
             Text(if (available == 0) stringResource(R.string.category_additional_languages)
                 else stringResource(R.string.category_additional_count, available, additional.size))
         }
-        if (expanded) additional.forEach { nameField(it) }
+        if (expanded) additional.forEach { languageFields(it) }
         if (defaults != null && overrides.isNotEmpty()) {
             TextButton({ confirmReset = true }) { Text(stringResource(R.string.category_restore_names)) }
+        }
+        if (defaults != null && descriptionOverrides.isNotEmpty()) {
+            TextButton({ confirmDescriptionReset = true }) {
+                Text(stringResource(R.string.category_description_restore))
+            }
         }
         IconColor(icon, { icon = it }, color, { color = it })
     }
@@ -116,14 +144,25 @@ internal fun CategoryEditor(
         sr = ""
         confirmReset = false
     }
+    if (confirmDescriptionReset) Confirm(
+        stringResource(R.string.category_description_restore), stringResource(R.string.category_description_restore_message),
+        { confirmDescriptionReset = false }, stringResource(R.string.category_restore)
+    ) {
+        enDescription = ""
+        ruDescription = ""
+        srDescription = ""
+        confirmDescriptionReset = false
+    }
 }
 
 @Composable
 internal fun RestoreCategoriesDialog(
-    current: List<Category>, dismiss: () -> Unit, restore: (Set<String>) -> Unit
+    budgetId: String, current: List<Category>, dismiss: () -> Unit, restore: (Set<String>) -> Unit
 ) {
     val language = categoryLanguage()
     val missing = remember(current) { missingDefaults(current) }
+    val previews = remember(budgetId, missing) { missing.associate { it.key to it.create(budgetId) } }
+    var help by remember { mutableStateOf<Category?>(null) }
     val defaults = current.filter { it.defaultCategoryKey != null ||
         it.type == EntryType.EXPENSE && it.name.categoryNameKey() in setOf("toiletry", "toiletries") }
     val active = defaults.count { !it.archived && it.deletedAt == null }
@@ -139,14 +178,18 @@ internal fun RestoreCategoriesDialog(
                 }
                 items(missing, key = DefaultCategory::key) { definition ->
                     val checked = definition.key in selected
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Checkbox) {
-                        selected = if (it) selected + definition.key else selected - definition.key
-                    }, verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked, onCheckedChange = null, modifier = Modifier.padding(end = 8.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(definition.names.getValue(language.tag))
-                            Text(tr(definition.type.label()), style = MaterialTheme.typography.labelSmall)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.weight(1f).heightIn(min = 48.dp).toggleable(checked, role = Role.Checkbox) {
+                            selected = if (it) selected + definition.key else selected - definition.key
+                        }, verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked, onCheckedChange = null, modifier = Modifier.padding(end = 8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(definition.names.getValue(language.tag))
+                                Text(tr(definition.type.label()), style = MaterialTheme.typography.labelSmall)
+                            }
                         }
+                        val preview = previews.getValue(definition.key)
+                        CategoryHelpButton(preview) { help = preview }
                     }
                 }
             }
@@ -154,4 +197,5 @@ internal fun RestoreCategoriesDialog(
         confirmButton = { TextButton({ restore(selected) }, enabled = selected.isNotEmpty()) {
             Text(stringResource(R.string.category_restore))
         } })
+    help?.let { CategoryHelpSheet(it, current) { help = null } }
 }

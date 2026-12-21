@@ -265,7 +265,7 @@ private fun CategoryHistoryPanel(state: LedgerState, currency: String) {
                 Modifier.testTag("category-history-income"))
         }
         if (categoryFilter == null) HistorySeriesPicker("Categories", options, selected,
-            searchTerms = remember(eligible) { eligible.associate { it.id to it.searchNames() } }) {
+            searchTerms = remember(eligible) { eligible.associate { it.id to it.searchNames() } }, categories = eligible) {
             if (chartType == EntryType.INCOME) income = it else expenses = it
         }
         history?.let { chart ->

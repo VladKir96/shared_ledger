@@ -49,7 +49,7 @@ fun Period.title(): String = when (mode) {
 @Composable
 fun <T> Select(label: String, current: T, options: List<T>, describe: (T) -> String, modifier: Modifier = Modifier,
                searchTerms: ((T) -> Collection<String>)? = null, translateValue: (T) -> Boolean = { true },
-               onSelect: (T) -> Unit) {
+               rowAction: (@Composable (T) -> Unit)? = null, onSelect: (T) -> Unit) {
     var show by remember { mutableStateOf(false) }
     val context = LocalContext.current
     fun describeValue(value: T) = describe(value).let { if (translateValue(value)) translated(context, it) else it }
@@ -73,11 +73,14 @@ fun <T> Select(label: String, current: T, options: List<T>, describe: (T) -> Str
                     describeValue(option).categoryNameKey().contains(term) ||
                         searchTerms?.invoke(option)?.any { it.categoryNameKey().contains(term) } == true
                 }) { option ->
-                    ListItem(
-                        headlineContent = { Text(describeValue(option)) },
-                        trailingContent = { if (option == current) Icon(Icons.Outlined.Check, "Selected") },
-                        modifier = Modifier.clickable { onSelect(option); show = false }
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ListItem(
+                            headlineContent = { Text(describeValue(option)) },
+                            trailingContent = if (option == current) { { Icon(Icons.Outlined.Check, "Selected") } } else null,
+                            modifier = Modifier.weight(1f).clickable { onSelect(option); show = false }
+                        )
+                        rowAction?.invoke(option)
+                    }
                 }
             }
             TextButton({ show = false }, Modifier.align(Alignment.End)) { Text(tr("Cancel")) }

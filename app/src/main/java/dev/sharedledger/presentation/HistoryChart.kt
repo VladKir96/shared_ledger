@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.sharedledger.domain.*
 import dev.sharedledger.data.categoryNameKey
+import dev.sharedledger.data.Category
 import java.math.BigDecimal
 import java.math.MathContext
 import java.math.RoundingMode
@@ -42,8 +43,11 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun HistorySeriesPicker(label: String, options: Map<String, String>, selected: Set<String>,
-                                 searchTerms: Map<String, Set<String>>? = null, onSelect: (Set<String>) -> Unit) {
+                                 searchTerms: Map<String, Set<String>>? = null, categories: List<Category> = emptyList(),
+                                 onSelect: (Set<String>) -> Unit) {
     var show by remember { mutableStateOf(false) }
+    var help by remember { mutableStateOf<Category?>(null) }
+    val byId = remember(categories) { categories.associateBy(Category::id) }
     OutlinedButton({ show = true }, Modifier.fillMaxWidth().testTag("history-picker-${label.lowercase(Locale.ROOT)}"),
         enabled = options.isNotEmpty(), shape = RoundedCornerShape(12.dp)) {
         Column(Modifier.weight(1f)) {
@@ -67,11 +71,14 @@ internal fun HistorySeriesPicker(label: String, options: Map<String, String>, se
                     }
                     LazyColumn(Modifier.weight(1f, fill = false)) {
                         items(matches, key = { it.key }) { (id, name) ->
-                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(id in checked, role = Role.Checkbox) {
-                                checked = if (it) checked + id else checked - id
-                            }, verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(id in checked, onCheckedChange = null, modifier = Modifier.padding(horizontal = 8.dp))
-                                Text(name, Modifier.padding(end = 8.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(Modifier.weight(1f).heightIn(min = 48.dp).toggleable(id in checked, role = Role.Checkbox) {
+                                    checked = if (it) checked + id else checked - id
+                                }, verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(id in checked, onCheckedChange = null, modifier = Modifier.padding(horizontal = 8.dp))
+                                    Text(name, Modifier.padding(end = 8.dp))
+                                }
+                                byId[id]?.let { row -> CategoryHelpButton(row) { help = row } }
                             }
                         }
                     }
@@ -80,6 +87,7 @@ internal fun HistorySeriesPicker(label: String, options: Map<String, String>, se
             dismissButton = { TextButton({ show = false }) { Text(tr("Cancel")) } },
             confirmButton = { TextButton({ onSelect(checked); show = false }) { Text(tr("Apply")) } })
     }
+    help?.let { CategoryHelpSheet(it, categories) { help = null } }
 }
 
 @Composable

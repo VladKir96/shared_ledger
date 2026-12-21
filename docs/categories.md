@@ -8,6 +8,14 @@ Choose the category type in **Settings → Categories**, then select **Add categ
 
 SharedLedger displays an explicit translation for the app language first. For built-ins, the bundled translation comes next. Fallbacks for custom categories are the original name, the English name, and then the first available translation. Blank optional fields use the fallback without saving it as a translation. **Restore default names** clears overrides after confirmation and takes effect when you save the category.
 
+## Help and descriptions
+
+Tap the question mark beside a category in a picker or in **Settings → Categories**. The sheet shows a description, typical examples, and related categories when available. Tap a related category to read it in the same sheet. Closing the sheet returns you to the same list and selection.
+
+Offline help covers all existing defaults, including separate guidance for **Beauty & Personal Care** and **Toiletries**. The category editor has an optional multiline description field for the current language and two more under **Additional languages**. Each field accepts up to 500 characters. Blank built-in fields use the bundled description. For custom categories, fallback uses a description in the original name’s language, then English, then another available description. A custom category with every description empty has no help button.
+
+On a built-in category, confirm **Restore default descriptions** and save to remove your overrides. Names, examples, and category metadata remain separate from descriptions. Room 12 → 13 adds description storage. Shared budgets need the [category descriptions migration](setup-guide.md#multilingual-categories-for-shared-budgets).
+
 ## Upgrading and restoring defaults
 
 The Room 11 → 12 migration adds category metadata alongside existing fields. It uses matching historical seed metadata across a budget to identify an older default catalog. Renamed categories and categories without reliable seed metadata keep their original names as custom categories. Legacy `Toiletry` remains linked to its original transactions and counts as the toiletries category when checking what is missing.

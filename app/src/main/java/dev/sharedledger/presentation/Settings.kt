@@ -316,6 +316,7 @@ private fun Categories(state: LedgerState, vm: LedgerViewModel) {
     var type by rememberSaveable { mutableStateOf(EntryType.EXPENSE) }
     var showArchived by rememberSaveable { mutableStateOf(false) }
     var editor by remember { mutableStateOf<Category?>(null) }
+    var help by remember { mutableStateOf<Category?>(null) }
     var merge by remember { mutableStateOf<Category?>(null) }
     var restoreDefaults by rememberSaveable { mutableStateOf(false) }
     val all = state.ledger.categories.filter { it.type == type }
@@ -344,10 +345,11 @@ private fun Categories(state: LedgerState, vm: LedgerViewModel) {
                 Surface(shape = RoundedCornerShape(12.dp), color = if (dragged == category.id)
                     MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         CategoryMark(category.icon, category.color)
                         val name = category.localizedName()
-                        ResponsiveTitle(name, Modifier.weight(1f), MaterialTheme.typography.bodyMedium)
+                        ResponsiveTitle(name, Modifier.weight(1f).padding(start = 6.dp), MaterialTheme.typography.bodyMedium)
+                        CategoryHelpButton(category) { help = category }
                         if (canEdit) {
                             var menu by remember { mutableStateOf(false) }
                             Box {
@@ -403,12 +405,13 @@ private fun Categories(state: LedgerState, vm: LedgerViewModel) {
             }
         }
     }
+    help?.let { CategoryHelpSheet(it, state.ledger.categories) { help = null } }
     if (restoreDefaults) {
         val catalog by produceState<List<Category>?>(null, budget.id) {
             vm.repository.dao.categoriesFlow(budget.id).collect { value = it }
         }
         catalog?.let { rows ->
-            RestoreCategoriesDialog(rows, { restoreDefaults = false }) { keys ->
+            RestoreCategoriesDialog(budget.id, rows, { restoreDefaults = false }) { keys ->
                 vm.execute(finished = { restoreDefaults = false }) { vm.repository.restoreMissingCategories(budget.id, keys) }
             }
         }

@@ -1,7 +1,6 @@
 package dev.sharedledger.presentation
 
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import dev.sharedledger.data.Category
@@ -30,6 +29,10 @@ internal fun CategorySelect(
     val labels = categoryLabels(categories)
     val terms = remember(categories) { categories.associate { it.id to it.searchNames() } }
     val ids: List<String?> = if (optional) listOf(null) + labels.keys else labels.keys.toList()
+    val byId = remember(categories) { categories.associateBy(Category::id) }
+    var help by remember { mutableStateOf<Category?>(null) }
     Select(label, current, ids, { labels[it] ?: fallback }, modifier,
-        searchTerms = { terms[it].orEmpty() }, translateValue = { it == null || it !in labels }, onSelect = select)
+        searchTerms = { terms[it].orEmpty() }, translateValue = { it == null || it !in labels },
+        rowAction = { id -> byId[id]?.let { row -> CategoryHelpButton(row) { help = row } } }, onSelect = select)
+    help?.let { CategoryHelpSheet(it, categories) { help = null } }
 }

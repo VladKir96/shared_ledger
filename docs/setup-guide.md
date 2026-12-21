@@ -187,6 +187,7 @@ A migration is a versioned SQL file that creates or updates the PostgreSQL schem
 | [`202611230001_notifications.sql`](../supabase/migrations/202611230001_notifications.sql) | Shared-budget notification preferences, device registration, outbox trigger, and dispatcher functions |
 | [Planning through shopping lists](../supabase/migrations/) | Financial planning, payment reminders, balance adjustments, goal allocations, and shopping lists |
 | [`202612210001_category_names.sql`](../supabase/migrations/202612210001_category_names.sql) | Multilingual category fields, default key uniqueness, older-client compatibility, and localized notification details |
+| [`202612210002_category_descriptions.sql`](../supabase/migrations/202612210002_category_descriptions.sql) | Custom category descriptions and translation overrides with older-client support |
 
 1. From the repository root, preview the hosted migrations and check that the `Target` line names the intended project. A fresh project should list every migration in the repository. An existing project should list only versions missing from its remote history.
 
@@ -201,7 +202,7 @@ A migration is a versioned SQL file that creates or updates the PostgreSQL schem
    supabase migration list --remote
    ```
 
-3. Check that the migration versions through `202612210001` appear in both the **Local** and **Remote** columns. In the Supabase Dashboard for that project, open **Table Editor**, select the **public** schema, and look for `profiles`, `budgets`, `budget_memberships`, `accounts`, `categories`, `transactions`, `recurring_rules`, `exchange_rate_cache`, and `invitations`. Empty tables are expected before users and budgets are created.
+3. Check that the migration versions through `202612210002` appear in both the **Local** and **Remote** columns. In the Supabase Dashboard for that project, open **Table Editor**, select the **public** schema, and look for `profiles`, `budgets`, `budget_memberships`, `accounts`, `categories`, `transactions`, `recurring_rules`, `exchange_rate_cache`, and `invitations`. Empty tables are expected before users and budgets are created.
 
 ### If the CLI tries to connect to `127.0.0.1:54322`
 
@@ -897,13 +898,13 @@ supabase db push --remote
 supabase migration list --remote
 ```
 
-If the project already has migration `202612060001`, the preview should show `202612210001_category_names.sql` as the only pending file. Verify `202612210001` appears in the remote list and `public.categories` has `default_category_key`, `original_language`, and `localized_names`. The migration uses the existing snapshot and write functions and extends the notification details those functions authorize. The deployed `dispatch-push` function and its schedule continue to deliver event IDs. This feature requires no new Edge Function deployment, secrets, or Supabase settings.
+If the project already has migration `202612210001`, the preview should show only `202612210002_category_descriptions.sql`. Verify both category migrations appear in the remote list and `public.categories` has `default_category_key`, `original_language`, `localized_names`, and `localized_descriptions`. Both migrations use the existing snapshot and write functions. The names migration also extends the authorized notification details. The deployed `dispatch-push` function and its schedule continue to deliver event IDs. This feature requires no new Edge Function deployment, secrets, or Supabase settings.
 
 ### Verify with two devices
 
 1. Create a disposable shared budget as an owner on device A. Set the app to English and invite the account on device B, where SharedLedger uses Russian or Serbian Latin.
 2. Sync both devices. Confirm that they see the same transactions and category limits and that **Groceries** displays as **Продукты** or **Namirnice** on device B.
-3. On device A, open **Settings → Categories** and add a custom expense category with names in two languages. Record an expense in that category. Sync, then verify the category name and expense on device B. Confirm that a viewer cannot edit the category.
+3. On device A, open **Settings → Categories** and add a custom expense category with names and descriptions in two languages. Record an expense in that category. Sync, then verify the category name and expense on device B. Confirm that a viewer cannot edit the category.
 4. To test concurrent edits, sign into the same owner account on both devices, keep both offline, edit different translations, and reconnect. Both translations should sync once the queued edits finish. Use **Settings → Cloud sync** to review a conflict when both devices edit the same translation.
 5. If push notifications are enabled, send a shared-budget expense from device A and check the category name on device B. The receiving device uses its own language. Older builds can still display the compatible original category name.
 

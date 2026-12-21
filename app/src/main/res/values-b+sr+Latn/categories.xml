@@ -19,4 +19,13 @@
     <string name="category_import_reuse">Koristi %1$s (%2$s)</string>
     <string name="category_import_create">Napravi %1$s (%2$s)</string>
     <string name="category_edit">Uredi kategoriju</string>
+    <string name="category_help_for">Pomoć za kategoriju %1$s</string>
+    <string name="category_help_examples">Primeri</string>
+    <string name="category_help_related">Pogledajte i</string>
+    <string name="category_help_close">Zatvori</string>
+    <string name="category_description_language">Opis (%1$s)</string>
+    <string name="category_description_bundled">Ako polje ostavite prazno, koristiće se podrazumevani opis.</string>
+    <string name="category_description_length">Nije obavezno · Broj znakova %1$d od %2$d</string>
+    <string name="category_description_restore">Vrati podrazumevane opise</string>
+    <string name="category_description_restore_message">Ukloniti vaše opise i koristiti podrazumevane opise?</string>
 </resources>

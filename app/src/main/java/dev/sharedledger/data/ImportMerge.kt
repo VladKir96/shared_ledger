@@ -116,6 +116,7 @@ internal class ImportMerge(private val repo: LedgerRepository) {
                 icon = a.icon.takeIf { it.length in 1..40 } ?: "wallet", color = a.color.takeIf { it in 0..0xffffffffL } ?: categoryColors.first()) }
         val categories = source.categories.sortedBy(Category::order).filter { categoryMap.getValue(it.id).existing == null }
             .mapIndexed { i, c -> c.copy(id = category(c.id), budgetId = budget.id, name = c.name.cleanName(), order = appendOrder(categoryOrder, i),
+                localizedDescriptions = normalizedCategoryDescriptions(c.localizedDescriptions),
                 icon = c.icon.takeIf { it.length in 1..40 } ?: "more", color = c.color.takeIf { it in 0..0xffffffffL } ?: categoryColors.first()) }
             .toMutableList()
         if (existing == null) {

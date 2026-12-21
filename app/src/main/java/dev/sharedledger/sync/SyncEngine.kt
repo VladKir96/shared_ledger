@@ -256,7 +256,7 @@ class SyncEngine internal constructor(
         if (record?.isWinningTombstone() == true) {
             saveRemote(session, budget.role, record)
             dao.removePending(sent.kind, sent.recordId)
-        } else if (response == "ok" && sent.hasCategoryLocaleData() && remote?.containsKey("localizedNames") != true) {
+        } else if (response == "ok" && sent.needsCategorySchema(remote)) {
             // Older servers acknowledge the original fields but do not store translations.
             dao.put(RemoteVersion(sent.kind, sent.recordId, sent.budgetId, version))
             dao.put(current.copy(baseVersion = version, operationId = id(), failure = SyncFailure.CATEGORY_SERVER_UPGRADE.name))

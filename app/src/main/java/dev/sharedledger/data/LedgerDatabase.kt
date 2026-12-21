@@ -204,7 +204,7 @@ interface LedgerDao {
     entities = [Budget::class, Account::class, Category::class, Entry::class, Rule::class, Rate::class, Member::class,
         Preferences::class, PendingChange::class, RemoteVersion::class, RateCheck::class, RateSyncRecord::class, ImportLink::class,
         BankLearningReset::class, SyncCheckpoint::class, PlanningRecord::class, BalanceAdjustment::class, PrivateGoalReservations::class, TemplateUsage::class],
-    version = 12,
+    version = 13,
     exportSchema = true
 )
 @TypeConverters(BankConversionConverter::class, CategoryNamesConverter::class)
@@ -212,6 +212,11 @@ abstract class LedgerDatabase : RoomDatabase() {
     abstract fun ledger(): LedgerDao
 
     companion object {
+        val MIGRATION_12_13 = object : androidx.room.migration.Migration(12, 13) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE categories ADD COLUMN localizedDescriptions TEXT")
+            }
+        }
         val MIGRATION_11_12 = object : androidx.room.migration.Migration(11, 12) {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE categories ADD COLUMN defaultCategoryKey TEXT")
